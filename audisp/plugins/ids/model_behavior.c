@@ -125,8 +125,15 @@ void process_behavior_model(auparse_state_t *au, struct ids_conf *config)
 			break;
 	}
 
-	origin_data_t *o = current_origin();
-	session_data_t *s = current_session();
+	// Resolve this event's session rather than using a cursor from an
+	// earlier event. Some record types above do not touch session state.
+	session_data_t *s = NULL;
+	if (auparse_normalize_session(au) == 1) {
+		const char *ses = auparse_get_field_str(au);
+		if (ses && strcmp(ses, DAEMON_SESSION))
+			s = find_session(auparse_get_field_int(au));
+	}
+	origin_data_t *o = s ? find_origin(&s->origin) : NULL;
 
 	if (o && s) {
 		if (s->score >= config->option_session_badness1_threshold &&
@@ -138,6 +145,8 @@ void process_behavior_model(auparse_state_t *au, struct ids_conf *config)
 				add_to_score_origin(o, 5);
 			else
 				add_to_score_origin(o, 2);
+			// Mark this threshold as handled for subsequent records.
+			s->killed = 1;
 		}
 	}
 

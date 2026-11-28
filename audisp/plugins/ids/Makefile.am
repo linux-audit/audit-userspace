@@ -30,7 +30,7 @@ plugin_confdir=$(prog_confdir)/plugins.d
 plugin_conf = audisp-ids.conf
 sbin_PROGRAMS = audisp-ids
 check_PROGRAMS = test-model-bad-event test-nvpair test-origin test-reactions \
-	test-ids-config
+	test-ids-config test-model-behavior
 TESTS = $(check_PROGRAMS)
 noinst_HEADERS = account.h avl.h ids_config.h ids.h \
 	address.h model_bad_event.h model_behavior.h nvpair.h origin.h \
@@ -51,6 +51,16 @@ test_model_bad_event_LDADD = ${top_builddir}/auparse/libauparse.la \
 if HAVE_ASAN
 test_model_bad_event_CFLAGS += ${ASAN_FLAGS}
 test_model_bad_event_LDFLAGS = ${ASAN_FLAGS}
+endif
+
+test_model_behavior_SOURCES = test-model-behavior.c account.c address.c avl.c \
+	model_behavior.c origin.c session.c
+test_model_behavior_CFLAGS = -D_GNU_SOURCE ${WFLAGS}
+test_model_behavior_LDADD = ${top_builddir}/auparse/libauparse.la \
+	${top_builddir}/lib/libaudit.la
+if HAVE_ASAN
+test_model_behavior_CFLAGS += ${ASAN_FLAGS}
+test_model_behavior_LDFLAGS = ${ASAN_FLAGS}
 endif
 
 test_origin_SOURCES = test-origin.c address.c avl.c origin.c
