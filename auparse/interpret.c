@@ -1161,6 +1161,11 @@ static char *path_norm(const char *name)
 	rpath = working;
 	dest = rpath;
 	rpath_limit = rpath + PATH_MAX;
+	if (name[0] == '/') {
+		/* Keep root when later parent components remove everything. */
+		*dest++ = '/';
+		*dest = 0;
+	}
 
 	for (start = name; *start; start = end) {
 		// Remove duplicate '/'
@@ -1179,8 +1184,11 @@ static char *path_norm(const char *name)
 		else if (end - start == 2 && start[0] == '.' &&
 					 start[1] == '.') {
 			// Back up to previous component, ignore if root
-			while (dest > rpath && dest[-1] != '/')
+			while (dest > rpath + 1 && dest[-1] != '/')
 				--dest;
+			if (dest > rpath + 1)
+				--dest;
+			*dest = 0;
 		} else {
 			component_len = end - start;
 			add_slash = (dest == working && name[0] == '/') ||

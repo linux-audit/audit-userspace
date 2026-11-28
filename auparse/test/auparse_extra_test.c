@@ -383,6 +383,47 @@ static void test_path_norm(void)
 	auparse_destroy(au);
 }
 
+/* test_path_norm_parent_components - remove complete path components for ..
+ *
+ * Return: none. Failures abort through assert().
+ */
+static void test_path_norm_parent_components(void)
+{
+	static const struct {
+		const char *value;
+		const char *expected;
+	} paths[] = {
+		{ "\"/a/b/..\"", "/a" },
+		{ "\"/home/user/../../etc/passwd\"", "/etc/passwd" },
+		{ "\"/a/../../b\"", "/b" },
+		{ "\"/..\"", "/" },
+		{ "\"/a/./b/../c\"", "/a/c" },
+		{ "\"/a/./b\"", "/a/./b" },
+	};
+	idata id = {
+		.cwd = "2F",
+		.name = "name",
+	};
+	auparse_state_t *au = auparse_init(AUSOURCE_FILE, "/dev/null");
+	size_t i;
+
+	assert(au != NULL);
+	for (i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {
+		char *out;
+
+		id.val = paths[i].value;
+		out = auparse_do_interpretation(au, AUPARSE_TYPE_ESCAPED_FILE,
+						&id, AUPARSE_ESC_RAW);
+		assert(out != NULL);
+		if (strcmp(out, paths[i].expected) != 0)
+			fprintf(stderr, "%s: got %s, expected %s\n",
+				paths[i].value, out, paths[i].expected);
+		assert(strcmp(out, paths[i].expected) == 0);
+		free(out);
+	}
+	auparse_destroy(au);
+}
+
 /* test_path_norm_limit - truncate an overlong normalized path safely
  *
  * Return: none. Failures abort through assert().
@@ -784,6 +825,7 @@ int main(void)
 	test_unsigned_expression_values();
 	test_timestamp_range();
 	test_path_norm();
+	test_path_norm_parent_components();
 	test_path_norm_limit();
 	test_single_char_field_values();
 	test_fan_type_state();
