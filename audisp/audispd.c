@@ -463,7 +463,7 @@ static int reconfigure(void)
  * */
 int libdisp_init(const struct daemon_conf *c)
 {
-	int i;
+	int i, rc;
 
 	/* Init the dispatcher's config */
 	if (copy_config(c))
@@ -485,15 +485,32 @@ int libdisp_init(const struct daemon_conf *c)
 	i = start_plugins(&plugin_conf);
 
 	/* Let the queue initialize */
-	init_queue(daemon_config.q_depth);
+	if (init_queue(daemon_config.q_depth)) {
+		audit_msg(LOG_ERR, "Cannot initialize dispatcher queue: %s",
+			  strerror(errno));
+		goto fail_plugins;
+	}
+	/* Create outbound thread */
+	rc = pthread_create(&outbound_thread, NULL, outbound_thread_main,
+			    NULL);
+	if (rc) {
+		audit_msg(LOG_ERR, "Cannot start dispatcher thread: %s",
+			  strerror(rc));
+		destroy_queue();
+		goto fail_plugins;
+	}
+	pthread_detach(outbound_thread);
 	audit_msg(LOG_INFO,
 	  "audit dispatcher initialized with q_depth=%d and %d active plugins",
-		daemon_config.q_depth, i);
-
-	/* Create outbound thread */
-	pthread_create(&outbound_thread, NULL, outbound_thread_main, NULL);
-	pthread_detach(outbound_thread);
+		 daemon_config.q_depth, i);
 	return 0;
+
+fail_plugins:
+	if (stop_plugins())
+		audit_msg(LOG_ERR, "Cannot stop plugins after startup failure");
+	free_plugin_list(&plugin_conf);
+	free_disp_config(&daemon_config);
+	return 1;
 }
 
 /* outbound thread - dequeue data to plugins */

@@ -11,12 +11,18 @@
 #include "config.h"
 #include <assert.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
 #include <stddef.h>
+#include <pthread.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include "../audispd-pconfig.h"
+#include "../queue.h"
 
 static unsigned char captured[256];
 static size_t captured_len;
@@ -30,6 +36,9 @@ static int child_state;
 static int last_signal;
 static unsigned int dropped;
 static void (*write_hook)(void);
+static int force_queue_failure;
+static unsigned int queue_destroy_calls;
+static unsigned int thread_create_calls;
 
 enum {
 	CHILD_RUNNING,
@@ -99,6 +108,46 @@ static void test_increment_plugin_dropped(void)
 	dropped++;
 }
 
+/* Supply one active built-in plugin without starting a child process. */
+static int test_load_pconfig(plugin_conf_t *config, int dirfd,
+	char *file)
+{
+	(void)dirfd;
+	(void)file;
+	config->active = A_YES;
+	config->type = S_BUILTIN;
+	return 0;
+}
+
+/* Inject queue failure, or use the real queue for thread failure testing. */
+static int test_init_queue(unsigned int size)
+{
+	if (force_queue_failure) {
+		errno = ENOMEM;
+		return -1;
+	}
+	return init_queue(size);
+}
+
+/* Record whether a successfully created queue was cleaned up. */
+static void test_destroy_queue(void)
+{
+	queue_destroy_calls++;
+	destroy_queue();
+}
+
+/* Simulate failure before any dispatcher worker can start. */
+static int test_pthread_create(pthread_t *thread, const pthread_attr_t *attr,
+	void *(*start)(void *), void *arg)
+{
+	(void)thread;
+	(void)attr;
+	(void)start;
+	(void)arg;
+	thread_create_calls++;
+	return EAGAIN;
+}
+
 static struct event *test_dequeue(void);
 
 static ssize_t test_write(int fd, const void *buf, size_t len)
@@ -131,6 +180,10 @@ static ssize_t test_write(int fd, const void *buf, size_t len)
 #define dequeue test_dequeue
 #define fork test_fork
 #define increment_plugin_dropped test_increment_plugin_dropped
+#define load_pconfig test_load_pconfig
+#define init_queue test_init_queue
+#define destroy_queue test_destroy_queue
+#define pthread_create test_pthread_create
 #define kill test_kill
 #define socketpair test_socketpair
 #define usleep test_usleep
@@ -143,6 +196,10 @@ static ssize_t test_write(int fd, const void *buf, size_t len)
 #undef socketpair
 #undef kill
 #undef increment_plugin_dropped
+#undef load_pconfig
+#undef init_queue
+#undef destroy_queue
+#undef pthread_create
 #undef fork
 #undef dequeue
 #undef calloc
@@ -464,6 +521,41 @@ static void test_shutdown_drop_not_counted(void)
 	assert(dropped == 0);
 }
 
+/* Startup must fail cleanly when queue or worker creation fails. */
+static void test_init_failure_is_reported(void)
+{
+	char dir[] = "/tmp/audit-disp-init-XXXXXX";
+	char path[PATH_MAX];
+	struct daemon_conf config = { .q_depth = 8 };
+	int fd;
+
+	assert(mkdtemp(dir) != NULL);
+	snprintf(path, sizeof(path), "%s/plugin.conf", dir);
+	fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
+	assert(fd >= 0);
+	assert(close(fd) == 0);
+	config.plugin_dir = dir;
+
+	force_queue_failure = 1;
+	queue_destroy_calls = 0;
+	thread_create_calls = 0;
+	assert(libdisp_init(&config) == 1);
+	assert(plist_count(&plugin_conf) == 0);
+	assert(daemon_config.plugin_dir == NULL);
+	assert(queue_destroy_calls == 0);
+	assert(thread_create_calls == 0);
+
+	force_queue_failure = 0;
+	assert(libdisp_init(&config) == 1);
+	assert(plist_count(&plugin_conf) == 0);
+	assert(daemon_config.plugin_dir == NULL);
+	assert(queue_destroy_calls == 1);
+	assert(thread_create_calls == 1);
+
+	assert(unlink(path) == 0);
+	assert(rmdir(dir) == 0);
+}
+
 int main(void)
 {
 	test_string_write_completes();
@@ -480,5 +572,6 @@ int main(void)
 	test_failed_write_drop_counted();
 	test_unformatted_drop_counted();
 	test_shutdown_drop_not_counted();
+	test_init_failure_is_reported();
 	return 0;
 }
