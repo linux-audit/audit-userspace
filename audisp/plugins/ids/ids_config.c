@@ -269,7 +269,7 @@ int load_config(struct ids_conf *config)
 
 		/* identify keyword or error */
 		kw = kw_lookup(nv.name);
-		if (kw->name == NULL) {
+		if (kw == NULL) {
 			syslog(LOG_ERR,
 				"Unknown keyword \"%s\" in line %d of %s",
 				nv.name, lineno, CONFIG_FILE);
@@ -357,15 +357,20 @@ static int nv_split(char *buf, struct nv_pair *nv)
 	return 0;
 }
 
+/* kw_lookup - find a known IDS configuration keyword
+ * @val: keyword name from a configuration line
+ *
+ * Return: matching table entry, or NULL for an unknown keyword.
+ */
 static const struct kw_pair *kw_lookup(const char *val)
 {
-	int i = 0;
-	while (keywords[i].name != NULL) {
+	size_t i;
+
+	for (i = 0; i < sizeof(keywords) / sizeof(keywords[0]); i++) {
 		if (strcasecmp(keywords[i].name, val) == 0)
-			break;
-		i++;
+			return &keywords[i];
 	}
-	return &keywords[i];
+	return NULL;
 }
 
 static int unsigned_int_parser(struct nv_pair *nv, int line, unsigned int *val)
