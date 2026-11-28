@@ -50,14 +50,21 @@
 static ATOMIC_INT stop = 0;
 ATOMIC_INT disp_hup = 0;
 static ATOMIC_INT plugin_child_pending = 0;
+static ATOMIC_INT outbound_started = 0;
 #else
 static volatile ATOMIC_INT stop = 0;
 volatile ATOMIC_INT disp_hup = 0;
 static volatile ATOMIC_INT plugin_child_pending = 0;
+static volatile ATOMIC_INT outbound_started = 0;
 #endif
 
 /* Local data */
 static daemon_conf_t daemon_config;
+static daemon_conf_t pending_daemon_config;
+static int pending_daemon_config_valid;
+static pthread_mutex_t daemon_config_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t outbound_exited = PTHREAD_COND_INITIALIZER;
+static int outbound_exiting;
 static daemon_conf_t saved_daemon_config;
 static int saved_daemon_config_valid = 0;
 static conf_llist plugin_conf;
@@ -89,7 +96,64 @@ static void free_disp_config(daemon_conf_t *config)
 }
 
 /*
- * Save daemon_config before staging reload values.
+ * Take the latest reload request. The main thread must not replace the
+ * live plugin_dir while the dispatcher is reading plugin configurations.
+ * Returns 1 when a request was taken and 0 when none is pending.
+ */
+static int take_pending_daemon_config(daemon_conf_t *config)
+{
+	int pending;
+
+	pthread_mutex_lock(&daemon_config_lock);
+	pending = pending_daemon_config_valid;
+	if (pending) {
+		*config = pending_daemon_config;
+		memset(&pending_daemon_config, 0, sizeof(pending_daemon_config));
+		pending_daemon_config_valid = 0;
+	}
+	pthread_mutex_unlock(&daemon_config_lock);
+	return pending;
+}
+
+/*
+ * Copy one reload request for the dispatcher thread to apply.
+ * Returns 0 on success, 1 on allocation failure, or 2 if the old worker
+ * exited and the caller must start a new one.
+ */
+static int stage_daemon_config(const struct daemon_conf *config)
+{
+	daemon_conf_t next = {
+		.q_depth = config->q_depth,
+		.overflow_action = config->overflow_action,
+		.max_restarts = config->max_restarts,
+	};
+
+	if (config->plugin_dir) {
+		next.plugin_dir = strdup(config->plugin_dir);
+		if (next.plugin_dir == NULL)
+			return 1;
+	}
+	pthread_mutex_lock(&daemon_config_lock);
+	// A zero-plugin worker must finish releasing its queue and list before
+	// libdisp_init can create a replacement dispatcher.
+	while (outbound_exiting)
+		pthread_cond_wait(&outbound_exited, &daemon_config_lock);
+	if (!AUDIT_ATOMIC_LOAD(outbound_started)) {
+		pthread_mutex_unlock(&daemon_config_lock);
+		free_disp_config(&next);
+		return 2;
+	}
+	free_disp_config(&pending_daemon_config);
+	pending_daemon_config = next;
+	pending_daemon_config_valid = 1;
+	AUDIT_ATOMIC_STORE(disp_hup, 1);
+	pthread_mutex_unlock(&daemon_config_lock);
+	nudge_queue();
+	return 0;
+}
+
+/*
+ * Save daemon_config before applying a staged reload.
  * Returns 0 on success and 1 on allocation failure.
  */
 static int save_daemon_config(void)
@@ -421,13 +485,31 @@ static int copy_config(const struct daemon_conf *c)
 static int reconfigure(void)
 {
 	conf_llist tmp_plugin;
+	daemon_conf_t next_config;
 	int active;
+
+	if (!take_pending_daemon_config(&next_config))
+		return plist_count_active(&plugin_conf);
+	pthread_mutex_lock(&daemon_config_lock);
+	if (save_daemon_config()) {
+		audit_msg(LOG_ERR, "Cannot save dispatcher config");
+		pthread_mutex_unlock(&daemon_config_lock);
+		free_disp_config(&next_config);
+		return plist_count_active(&plugin_conf);
+	}
+	if (next_config.q_depth > daemon_config.q_depth)
+		need_queue_depth_change = 1;
+	free_disp_config(&daemon_config);
+	daemon_config = next_config;
+	pthread_mutex_unlock(&daemon_config_lock);
 
 	reap_plugin_children();
 	if (load_plugin_conf(&tmp_plugin)) {
 		audit_msg(LOG_ERR,
 			"Plugin configuration reload failed, keeping old state");
+		pthread_mutex_lock(&daemon_config_lock);
 		restore_daemon_config();
+		pthread_mutex_unlock(&daemon_config_lock);
 		free_plugin_list(&tmp_plugin);
 		return plist_count_active(&plugin_conf);
 	}
@@ -491,9 +573,11 @@ int libdisp_init(const struct daemon_conf *c)
 		goto fail_plugins;
 	}
 	/* Create outbound thread */
+	AUDIT_ATOMIC_STORE(outbound_started, 1);
 	rc = pthread_create(&outbound_thread, NULL, outbound_thread_main,
 			    NULL);
 	if (rc) {
+		AUDIT_ATOMIC_STORE(outbound_started, 0);
 		audit_msg(LOG_ERR, "Cannot start dispatcher thread: %s",
 			  strerror(rc));
 		destroy_queue();
@@ -530,12 +614,20 @@ static void *outbound_thread_main(void *arg)
 
 	/* Start event loop */
 	while (event_loop()) {
-		if (reconfigure() == 0) {
+		int active = reconfigure();
+		int pending;
+
+		pthread_mutex_lock(&daemon_config_lock);
+		pending = pending_daemon_config_valid;
+		AUDIT_ATOMIC_STORE(disp_hup, pending);
+		if (active == 0 && !pending)
+			outbound_exiting = 1;
+		pthread_mutex_unlock(&daemon_config_lock);
+		if (active == 0 && !pending) {
 			audit_msg(LOG_INFO,
 		"After reconfigure, there are no active plugins, exiting");
 			break;
 		}
-		AUDIT_ATOMIC_STORE(disp_hup, 0);
 	}
 
 	/* Stop and reap plugins before releasing their configurations. */
@@ -544,8 +636,15 @@ static void *outbound_thread_main(void *arg)
 
 	/* Cleanup the queue */
 	destroy_queue();
-	free(daemon_config.plugin_dir);
-	daemon_config.plugin_dir = NULL;
+	pthread_mutex_lock(&daemon_config_lock);
+	free_disp_config(&daemon_config);
+	free_disp_config(&pending_daemon_config);
+	pending_daemon_config_valid = 0;
+	discard_saved_daemon_config();
+	AUDIT_ATOMIC_STORE(outbound_started, 0);
+	outbound_exiting = 0;
+	pthread_cond_broadcast(&outbound_exited);
+	pthread_mutex_unlock(&daemon_config_lock);
 	audit_msg(LOG_INFO, "Dispatcher plugins cleaned up");
 
 	return 0;
@@ -847,13 +946,18 @@ int libdisp_active(void)
  */
 int libdisp_enqueue(event_t *e)
 {
-	return enqueue(e, &daemon_config);
+	int rc;
+
+	pthread_mutex_lock(&daemon_config_lock);
+	rc = enqueue(e, &daemon_config);
+	pthread_mutex_unlock(&daemon_config_lock);
+	return rc;
 }
 
 void libdisp_nudge_queue(void)
 {
-	// Only nudge if there is something to nudge
-	if (plist_count(&plugin_conf))
+	// A live worker may briefly have no plugins during reconfiguration.
+	if (AUDIT_ATOMIC_LOAD(outbound_started))
 		nudge_queue();
 }
 
@@ -863,21 +967,18 @@ void libdisp_nudge_queue(void)
  */
 void libdisp_reconfigure(const struct daemon_conf *c)
 {
-	// If the dispatcher thread is dead, start a new one
-	if (plist_count(&plugin_conf) == 0)
+	// A live worker can temporarily have no plugin list during a reload.
+	if (!AUDIT_ATOMIC_LOAD(outbound_started))
 		libdisp_init(c);
 	else { // Otherwise we do a reconfigure
-			if (save_daemon_config()) {
+			int rc = stage_daemon_config(c);
+
+			if (rc == 2)
+				libdisp_init(c);
+			else if (rc)
 				audit_msg(LOG_ERR,
-					  "Cannot save dispatcher config");
-				return;
-			}
-			if (copy_config(c)) {
-				restore_daemon_config();
-				return;
-			}
-			AUDIT_ATOMIC_STORE(disp_hup, 1);
-			nudge_queue();
+					  "Cannot stage dispatcher config: %s",
+					  strerror(errno));
 	}
 }
 
@@ -896,7 +997,10 @@ void libdisp_resume(void)
 /* Used during startup and something failed */
 void libdisp_shutdown(void)
 {
-	discard_saved_daemon_config();
+	pthread_mutex_lock(&daemon_config_lock);
+	if (AUDIT_ATOMIC_LOAD(outbound_started))
+		outbound_exiting = 1;
+	pthread_mutex_unlock(&daemon_config_lock);
 	AUDIT_ATOMIC_STORE(stop, 1);
 	libdisp_nudge_queue();
 }

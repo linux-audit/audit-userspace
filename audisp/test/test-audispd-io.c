@@ -10,6 +10,7 @@
 
 #include "config.h"
 #include <assert.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -39,6 +40,9 @@ static void (*write_hook)(void);
 static int force_queue_failure;
 static unsigned int queue_destroy_calls;
 static unsigned int thread_create_calls;
+static pthread_mutex_t opendir_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t opendir_cond = PTHREAD_COND_INITIALIZER;
+static int pause_opendir, opendir_entered, release_opendir;
 
 enum {
 	CHILD_RUNNING,
@@ -148,6 +152,20 @@ static int test_pthread_create(pthread_t *thread, const pthread_attr_t *attr,
 	return EAGAIN;
 }
 
+/* Hold a worker inside config loading while the main thread stages a HUP. */
+static DIR *test_opendir(const char *path)
+{
+	if (pause_opendir) {
+		pthread_mutex_lock(&opendir_lock);
+		opendir_entered = 1;
+		pthread_cond_signal(&opendir_cond);
+		while (!release_opendir)
+			pthread_cond_wait(&opendir_cond, &opendir_lock);
+		pthread_mutex_unlock(&opendir_lock);
+	}
+	return opendir(path);
+}
+
 static struct event *test_dequeue(void);
 
 static ssize_t test_write(int fd, const void *buf, size_t len)
@@ -184,6 +202,7 @@ static ssize_t test_write(int fd, const void *buf, size_t len)
 #define init_queue test_init_queue
 #define destroy_queue test_destroy_queue
 #define pthread_create test_pthread_create
+#define opendir test_opendir
 #define kill test_kill
 #define socketpair test_socketpair
 #define usleep test_usleep
@@ -200,6 +219,7 @@ static ssize_t test_write(int fd, const void *buf, size_t len)
 #undef init_queue
 #undef destroy_queue
 #undef pthread_create
+#undef opendir
 #undef fork
 #undef dequeue
 #undef calloc
@@ -556,6 +576,94 @@ static void test_init_failure_is_reported(void)
 	assert(rmdir(dir) == 0);
 }
 
+/* Run one worker reload while the main test thread stages another. */
+static void *run_reconfigure(void *arg)
+{
+	int *result = arg;
+
+	*result = reconfigure();
+	return NULL;
+}
+
+/* A second HUP must not replace the directory in use by the worker. */
+static void test_reload_config_handoff(void)
+{
+	char first_dir[] = "/tmp/audit-disp-first-XXXXXX";
+	char second_dir[] = "/tmp/audit-disp-second-XXXXXX";
+	struct daemon_conf first = { .q_depth = 8, .max_restarts = 1 };
+	struct daemon_conf second = { .q_depth = 8, .max_restarts = 2 };
+	pthread_t worker;
+	int result = -1;
+
+	assert(mkdtemp(first_dir) != NULL);
+	assert(mkdtemp(second_dir) != NULL);
+	first.plugin_dir = first_dir;
+	second.plugin_dir = second_dir;
+	daemon_config.q_depth = 8;
+	daemon_config.plugin_dir = strdup("/tmp/old-dispatcher-dir");
+	assert(daemon_config.plugin_dir != NULL);
+	plist_create(&plugin_conf);
+	AUDIT_ATOMIC_STORE(outbound_started, 1);
+	assert(stage_daemon_config(&first) == 0);
+	pause_opendir = 1;
+	opendir_entered = 0;
+	release_opendir = 0;
+	assert(pthread_create(&worker, NULL, run_reconfigure, &result) == 0);
+	pthread_mutex_lock(&opendir_lock);
+	while (!opendir_entered)
+		pthread_cond_wait(&opendir_cond, &opendir_lock);
+	pthread_mutex_unlock(&opendir_lock);
+
+	libdisp_reconfigure(&second);
+	assert(strcmp(daemon_config.plugin_dir, first_dir) == 0);
+	pthread_mutex_lock(&opendir_lock);
+	release_opendir = 1;
+	pthread_cond_signal(&opendir_cond);
+	pthread_mutex_unlock(&opendir_lock);
+	assert(pthread_join(worker, NULL) == 0);
+	assert(result == 0);
+	assert(strcmp(daemon_config.plugin_dir, first_dir) == 0);
+	assert(pending_daemon_config_valid == 1);
+	assert(reconfigure() == 0);
+	assert(strcmp(daemon_config.plugin_dir, second_dir) == 0);
+	assert(daemon_config.max_restarts == 2);
+
+	pause_opendir = 0;
+	AUDIT_ATOMIC_STORE(outbound_started, 0);
+	free_disp_config(&daemon_config);
+	AUDIT_ATOMIC_STORE(disp_hup, 0);
+	assert(rmdir(first_dir) == 0);
+	assert(rmdir(second_dir) == 0);
+}
+
+/* A worker with no plugins exits; a later reload takes the init path. */
+static void test_empty_worker_exits(void)
+{
+	char dir[] = "/tmp/audit-disp-empty-XXXXXX";
+	struct daemon_conf config = { .q_depth = 8 };
+	pthread_t worker;
+
+	assert(mkdtemp(dir) != NULL);
+	config.plugin_dir = dir;
+	plist_create(&plugin_conf);
+	daemon_config.plugin_dir = strdup(dir);
+	assert(daemon_config.plugin_dir != NULL);
+	pending_cnt = 0;
+	pending_next = 0;
+	AUDIT_ATOMIC_STORE(stop, 0);
+	AUDIT_ATOMIC_STORE(disp_hup, 0);
+	AUDIT_ATOMIC_STORE(outbound_started, 1);
+	assert(pthread_create(&worker, NULL, outbound_thread_main, NULL) == 0);
+	assert(pthread_join(worker, NULL) == 0);
+	assert(AUDIT_ATOMIC_LOAD(outbound_started) == 0);
+	assert(daemon_config.plugin_dir == NULL);
+
+	libdisp_reconfigure(&config);
+	assert(AUDIT_ATOMIC_LOAD(outbound_started) == 0);
+	assert(daemon_config.plugin_dir == NULL);
+	assert(rmdir(dir) == 0);
+}
+
 int main(void)
 {
 	test_string_write_completes();
@@ -573,5 +681,7 @@ int main(void)
 	test_unformatted_drop_counted();
 	test_shutdown_drop_not_counted();
 	test_init_failure_is_reported();
+	test_reload_config_handoff();
+	test_empty_worker_exits();
 	return 0;
 }
