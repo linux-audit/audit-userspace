@@ -409,9 +409,12 @@ int main(void)
 #ifdef HAVE_LIBCAP_NG
 	// Drop capabilities - audit control required for AUDIT_GET
 	capng_clear(CAPNG_SELECT_BOTH);
-	capng_update(CAPNG_ADD, CAPNG_EFFECTIVE|CAPNG_PERMITTED,
-		    CAP_AUDIT_CONTROL);
-	if (capng_apply(CAPNG_SELECT_BOTH))
+	/* Do not apply a reduced set if adding its required capability fails. */
+	if (capng_update(CAPNG_ADD, CAPNG_EFFECTIVE|CAPNG_PERMITTED,
+			 CAP_AUDIT_CONTROL))
+		syslog(LOG_WARNING, "audisp-statsd failed preparing reduced "
+			"capabilities, continuing with elevated privileges");
+	else if (capng_apply(CAPNG_SELECT_BOTH))
 		syslog(LOG_WARNING, "audisp-statsd failed dropping capabilities, continuing with elevated priviliges");
 #endif
 

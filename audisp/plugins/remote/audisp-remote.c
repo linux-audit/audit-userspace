@@ -548,6 +548,9 @@ int main(int argc, char *argv[])
 	struct queue *queue;
 	size_t q_len;
 	int connected_once = 0;
+#ifdef HAVE_LIBCAP_NG
+	int capng_rc = 0;
+#endif
 
 	/* Register sighandlers */
 	sa.sa_flags = 0;
@@ -587,21 +590,26 @@ int main(int argc, char *argv[])
 	if (config.local_port && config.local_port < 1024) {
 #ifdef HAVE_TLS
 		if (USE_TLS)
-			capng_updatev(CAPNG_ADD,
+			capng_rc = capng_updatev(CAPNG_ADD,
 				CAPNG_EFFECTIVE|CAPNG_PERMITTED,
 				CAP_NET_BIND_SERVICE, CAP_AUDIT_WRITE, -1);
 		else
 #endif
-			capng_updatev(CAPNG_ADD,
+			capng_rc = capng_updatev(CAPNG_ADD,
 				CAPNG_EFFECTIVE|CAPNG_PERMITTED,
 				CAP_NET_BIND_SERVICE, -1);
 #ifdef HAVE_TLS
 	} else if (USE_TLS) {
-		capng_updatev(CAPNG_ADD, CAPNG_EFFECTIVE|CAPNG_PERMITTED,
+		capng_rc = capng_updatev(CAPNG_ADD,
+			CAPNG_EFFECTIVE|CAPNG_PERMITTED,
 			CAP_AUDIT_WRITE, -1);
 #endif
 	}
-	if (capng_apply(CAPNG_SELECT_BOTH))
+	/* A failed update can leave an incomplete set; do not apply it. */
+	if (capng_rc)
+		syslog(LOG_WARNING, "audisp-remote plugin was unable to prepare "
+			"reduced capabilities, continuing with elevated privileges");
+	else if (capng_apply(CAPNG_SELECT_BOTH))
 		syslog(LOG_WARNING, "audisp-remote plugin was unable to drop capabilities, continuing with elevated priviles");
 #endif
 	syslog(LOG_NOTICE, "Audisp-remote started with queue_size: %zu",
