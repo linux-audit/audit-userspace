@@ -161,6 +161,7 @@ struct opaque
 	austop_t search_where;		// Where to put the cursors on a match
 	auparser_state_t parse_state;	// parsing state
 	DataBuf databuf;		// input data
+	size_t databuf_scan;		// bytes checked for newline in current line
 
 	// function to call to notify user of parsing changes
 	void (*callback)(struct opaque *au, auparse_cb_event_t cb_event_type,

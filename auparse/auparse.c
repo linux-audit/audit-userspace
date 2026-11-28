@@ -495,6 +495,7 @@ auparse_state_t *auparse_init(ausource_t source, const void *b)
 
 	au->in = NULL;
 	au->source_list = NULL;
+	au->databuf_scan = 0;
 	databuf_init(&au->databuf, 0, 0);
 	au->callback = NULL;
 	au->callback_user_data = NULL;
@@ -884,6 +885,7 @@ int auparse_reset(auparse_state_t *au)
 	au->au_ready = 0;
 	au->le = NULL;
 	au->last_type = 2;
+	au->databuf_scan = 0;
 
 	switch (au->source)
 	{
@@ -1276,13 +1278,16 @@ static int readline_buf(auparse_state_t *au)
 
 	//if (debug) databuf_print(&au->databuf, 1, "readline_buf");
 	if (au->databuf.len == 0) {
+		au->databuf_scan = 0;
 		// return EOF condition
 		errno = 0;
 		return -2;
 	}
 
-	if ((p_newline = strnchr(databuf_beg(&au->databuf), '\n',
-						au->databuf.len)) != NULL) {
+	/* Only scan bytes appended since the last incomplete line read. */
+	if ((p_newline = strnchr(databuf_beg(&au->databuf) +
+						au->databuf_scan, '\n',
+					au->databuf.len - au->databuf_scan)) != NULL) {
 		line_len = p_newline - databuf_beg(&au->databuf);
 
 		/* dup the line */
@@ -1294,10 +1299,12 @@ static int readline_buf(auparse_state_t *au)
 
 		if (databuf_advance(&au->databuf, line_len+1) < 0)
 			return -1;
+		au->databuf_scan = 0;
 		// return success
 		errno = 0;
 		return 1;
 	} else {
+		au->databuf_scan = au->databuf.len;
 		// return no data available
 		errno = 0;
 		return 0;
