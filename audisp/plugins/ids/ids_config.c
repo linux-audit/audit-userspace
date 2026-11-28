@@ -177,10 +177,12 @@ int load_config(struct ids_conf *config)
 {
 	int fd, rc, mode, lineno = 1;
 	struct stat st;
+	struct ids_conf new_config;
 	FILE *f;
 	char buf[160];
 
-	reset_config(config);
+	/* Commit settings only after every configured value validates. */
+	reset_config(&new_config);
 
 	/* open the file */
 	mode = O_RDONLY;
@@ -193,6 +195,7 @@ int load_config(struct ids_conf *config)
 		}
 		syslog(LOG_WARNING,
 			"Config file %s doesn't exist, skipping", CONFIG_FILE);
+		*config = new_config;
 		return 0;
 	}
 	fd = rc;
@@ -278,7 +281,7 @@ int load_config(struct ids_conf *config)
 		}
 
 		/* dispatch to keyword's local parser */
-		rc = kw->parser(&nv, lineno, config);
+		rc = kw->parser(&nv, lineno, &new_config);
 		if (rc != 0) {
 			fclose(f);
 			return 1; // local parser puts message out
@@ -288,7 +291,8 @@ int load_config(struct ids_conf *config)
 
 	fclose(f);
 //	if (lineno > 1)
-//		return sanity_check(config);
+//		return sanity_check(&new_config);
+	*config = new_config;
 	return 0;
 }
 
@@ -412,25 +416,35 @@ static int unsigned_int_parser(struct nv_pair *nv, int line, unsigned int *val)
 
 static int reaction_parser(struct nv_pair *nv, int line, unsigned int *val)
 {
-	unsigned int i, found = 0;
+	unsigned int i, reaction = 0;
 	char *ptr, *tmp = strdup(nv->value), *saved;
 	if (tmp == NULL)
 		return 1;
 
-	*val = 0;
 	ptr = strtok_r(tmp, ",", &saved);
 	while (ptr) {
+		int found = 0;
+
 		for (i = 0; i < REACTION_NAMES; i++) {
 			if (strcasecmp(reactions[i].name, ptr) == 0) {
-				*val |= (unsigned int)reactions[i].value;
+				reaction |= (unsigned int)reactions[i].value;
 				found = 1;
+				break;
 			}
+		}
+		if (!found) {
+			syslog(LOG_ERR, "Option %s not found - line %d",
+				nv->value, line);
+			free(tmp);
+			return 1;
 		}
 		ptr = strtok_r(NULL, ",", &saved);
 	}
 	free(tmp);
-	if (found)
+	if (reaction) {
+		*val = reaction;
 		return 0;
+	}
 
 	syslog(LOG_ERR, "Option %s not found - line %d", nv->value, line);
 	return 1;

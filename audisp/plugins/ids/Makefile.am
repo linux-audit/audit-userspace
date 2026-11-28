@@ -70,10 +70,11 @@ endif
 
 test_ids_config_SOURCES = test-ids-config.c
 test_ids_config_CFLAGS = -D_GNU_SOURCE ${WFLAGS}
+test_ids_config_LDFLAGS = -Wl,--wrap=open -Wl,--wrap=fstat
 test_ids_config_LDADD = ${top_builddir}/common/libaucommon.la
 if HAVE_ASAN
 test_ids_config_CFLAGS += ${ASAN_FLAGS}
-test_ids_config_LDFLAGS = ${ASAN_FLAGS}
+test_ids_config_LDFLAGS += ${ASAN_FLAGS}
 endif
 
 audisp_ids_DEPENDENCIES = ${top_builddir}/lib/libaudit.la ${top_builddir}/auparse/libauparse.la ${top_builddir}/common/libaucommon.la ${top_builddir}/auplugin/libauplugin.la

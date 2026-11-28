@@ -31,6 +31,7 @@
 #include <stdarg.h>
 #include <sys/wait.h>
 #include <sys/stat.h> // umask
+#include <syslog.h>
 #include <unistd.h>
 #include "auparse.h"
 #include "libaudit.h"
@@ -148,8 +149,9 @@ static void hup_handler(int sig __attribute__((unused)))
 void reload_config(void)
 {
 	hup = 0;
-	free_config(&config);
-	load_config(&config);
+	if (load_config(&config))
+		syslog(LOG_ERR, "IDS configuration reload failed; "
+			"retaining previous settings");
 }
 
 
