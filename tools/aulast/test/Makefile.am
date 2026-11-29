@@ -12,3 +12,12 @@ aulast_llist_test_LDFLAGS = ${ASAN_FLAGS}
 else
 aulast_llist_test_LDFLAGS = -static
 endif
+
+# Run the normal command with a deterministic reboot allocation failure.
+check_PROGRAMS = aulast_boot_oom
+aulast_boot_oom_SOURCES = aulast_boot_oom.c ../aulast-llist.c
+aulast_boot_oom_CPPFLAGS = $(AM_CPPFLAGS) -I$(top_srcdir)/auparse \
+	-I$(top_srcdir)/lib
+aulast_boot_oom_CFLAGS = -D_GNU_SOURCE $(ASAN_FLAGS)
+aulast_boot_oom_LDFLAGS = $(ASAN_FLAGS)
+aulast_boot_oom_LDADD = $(top_builddir)/auparse/libauparse.la

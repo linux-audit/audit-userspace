@@ -72,3 +72,16 @@ carol tty0' 'bob pts/2
 alice pts/1
 alice pts/12
 carol /dev/tty0'
+
+# A boot record must either be reported or produce a command failure.
+echo 'type=SYSTEM_BOOT msg=audit(1700000000.001:1): pid=1 res=success' > "$test_dir/boot.log"
+"$aulast" -f "$test_dir/boot.log" > "$test_dir/output"
+grep -q '^reboot ' "$test_dir/output"
+rc=0
+./aulast_boot_oom -f "$test_dir/boot.log" > "$test_dir/output" 2> "$test_dir/err" || rc=$?
+if test "$rc" -ne 1 || test -s "$test_dir/output" ||
+   ! grep -q 'Cannot allocate reboot record' "$test_dir/err"; then
+	echo "Expected reboot allocation failure (status 1), got status $rc" >&2
+	cat "$test_dir/output" "$test_dir/err" >&2
+	exit 1
+fi

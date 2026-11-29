@@ -440,7 +440,10 @@ static void update_session_logout(auparse_state_t *au)
 	}
 }
 
-static void process_bootup(auparse_state_t *au)
+/* Close old sessions and record the boot event from au.
+ * Return 0 on success or -1 if the reboot record cannot be allocated.
+ */
+static int process_bootup(auparse_state_t *au)
 {
 	lnode *cur;
 	time_t start;
@@ -477,14 +480,18 @@ static void process_bootup(auparse_state_t *au)
 
 	// make reboot record - user:reboot, tty:system boot, host: kernel 
 	start = auparse_get_time(au);
-	list_create_session(&l, 0, 0, 0, auparse_get_serial(au));
+	if (!list_create_session(&l, 0, 0, 0, auparse_get_serial(au)))
+		return -1;
 	cur = list_get_cur(&l);
 	cur->start = start;
 	cur->name = strdup("reboot");
 	cur->term = strdup("system boot");
 	if (kernel)
 		cur->host = strdup(kernel);
+	if (!cur->name || !cur->term || (kernel && !cur->host))
+		return -1;
 	cur->result = 0;
+	return 0;
 }
 
 static void process_kernel(auparse_state_t *au)
@@ -621,7 +628,11 @@ int main(int argc, char *argv[])
 					extract_record(au);
 				break;
 			case AUDIT_SYSTEM_BOOT:
-				process_bootup(au);
+				if (process_bootup(au) < 0) {
+					fprintf(stderr, "Cannot allocate reboot record\n");
+					auparse_destroy(au);
+					goto error_exit_1;
+				}
 				if (!bad)
 					extract_record(au);
 				break;
@@ -658,6 +669,7 @@ arg_error:
 	return 1;
 
 error_exit_1:
+	free(kernel);
 	list_clear(&l);
 	if (f)
 		fclose(f);
