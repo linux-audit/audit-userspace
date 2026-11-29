@@ -12,6 +12,7 @@
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
@@ -21,6 +22,33 @@
 #include "private.h"
 
 extern void update_report_timer(unsigned int interval);
+
+/* Apply boost relative to the nice value inherited at daemon startup.
+ * Return 0 on success or -1 with errno set on failure.
+ */
+int auditd_set_priority(unsigned int boost)
+{
+	static int inherited_nice = PRIO_MAX;
+	int target;
+
+	if (inherited_nice == PRIO_MAX) {
+		errno = 0;
+		target = getpriority(PRIO_PROCESS, 0);
+		if (target == -1 && errno)
+			return -1;
+		inherited_nice = target;
+		if (boost == 0)
+			return 0;
+	}
+
+	/* A boost can exceed the nice range. Keep the original baseline
+	 * so a subsequent smaller boost can still be applied exactly.
+	 */
+	target = PRIO_MIN;
+	if (boost < (unsigned int)(inherited_nice - PRIO_MIN))
+		target = inherited_nice - (int)boost;
+	return setpriority(PRIO_PROCESS, 0, target);
+}
 
 /*
  * reconfigure_general_options - Update global daemon options.
@@ -47,13 +75,11 @@ static void reconfigure_general_options(struct auditd_reconfigure_context *ctx)
 
 	// priority boost
 	if (oconf->priority_boost != nconf->priority_boost) {
-		oconf->priority_boost = nconf->priority_boost;
-		errno = 0;
-		if (nice(-oconf->priority_boost))
-			; /* Intentionally blank, we have to check errno */
-		if (errno)
+		if (auditd_set_priority(nconf->priority_boost) < 0)
 			audit_msg(LOG_WARNING, "Cannot change priority in "
 					"reconfigure (%s)", strerror(errno));
+		else
+			oconf->priority_boost = nconf->priority_boost;
 	}
 
 	// log format

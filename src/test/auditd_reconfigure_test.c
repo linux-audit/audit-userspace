@@ -13,6 +13,7 @@
 #include <errno.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <sys/resource.h>
 #include <stdlib.h>
 #include <string.h>
 #include "auditd-reconfigure.h"
@@ -38,9 +39,27 @@ static void test_free(void *ptr)
 	free(ptr);
 }
 
+static int test_nice = -1;
+static int reject_priority;
+
+/* Set a simulated nice value, or return -1 for a denied change. */
+static int test_setpriority(int value)
+{
+	if (reject_priority) {
+		errno = EACCES;
+		return -1;
+	}
+	test_nice = value;
+	return 0;
+}
+
+#define getpriority(which, who) test_nice
+#define setpriority(which, who, value) test_setpriority(value)
 #define free test_free
 #include "../auditd-reconfigure.c"
 #undef free
+#undef setpriority
+#undef getpriority
 
 void update_report_timer(unsigned int interval)
 {
@@ -285,8 +304,40 @@ static void test_permission_repair_failure_stops_reopen(void)
 	assert(logging_suspended == 1);
 }
 
+/* Exercise boost saturation, reload failure and restoring inherited nice. */
+static void test_priority_reload(void)
+{
+	struct daemon_conf old_conf = { .priority_boost = 50 }, new_conf = { 0 };
+	struct auditd_event event = { .reply.conf = &new_conf };
+	struct auditd_reconfigure_context ctx;
+	unsigned int warning = 0;
+
+	assert(auditd_set_priority(old_conf.priority_boost) == 0);
+	assert(test_nice == PRIO_MIN);
+	setup_context(&ctx, &event, &old_conf, &warning);
+	setup_matching_action_mail_accounts(&old_conf, &new_conf);
+	new_conf.priority_boost = 2;
+	reject_priority = 1;
+	reconfigure_general_options(&ctx);
+	assert(old_conf.priority_boost == 50);
+
+	reject_priority = 0;
+	new_conf.action_mail_acct = strdup("root");
+	reconfigure_general_options(&ctx);
+	assert(old_conf.priority_boost == 2);
+	assert(test_nice == -3);
+
+	new_conf.priority_boost = 0;
+	new_conf.action_mail_acct = strdup("root");
+	reconfigure_general_options(&ctx);
+	assert(old_conf.priority_boost == 0);
+	assert(test_nice == -1);
+	free((char *)old_conf.action_mail_acct);
+}
+
 int main(void)
 {
+	test_priority_reload();
 	test_matching_node_name_is_released();
 	test_node_name_nullness_replaces_active_value();
 	test_new_node_name_replaces_null_value();

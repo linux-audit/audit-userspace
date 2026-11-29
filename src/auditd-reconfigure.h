@@ -43,6 +43,7 @@ struct auditd_reconfigure_context {
 	int need_space_check;
 };
 
+int auditd_set_priority(unsigned int boost);
 void auditd_reconfigure(struct auditd_reconfigure_context *ctx);
 
 #endif

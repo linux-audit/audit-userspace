@@ -45,6 +45,7 @@
 
 #include "libaudit.h"
 #include "auditd-event.h"
+#include "auditd-reconfigure.h"
 #include "auditd-children.h"
 #include "auditd-config.h"
 #include "auditd-dispatch.h"
@@ -870,18 +871,13 @@ int main(int argc, char *argv[])
 	// This can only be set at start up
 	opt_aggregate_only = !config.local_events;
 
-	if (config.priority_boost != 0) {
-		errno = 0;
-		if (nice((int)-config.priority_boost))
-			; /* Intentionally blank, we have to check errno */
-		if (errno) {
-			audit_msg(LOG_ERR, "Cannot change priority (%s)", 
-					strerror(errno));
-			free_config(&config);
-			return 1;
-		}
-	} 
-	
+	if (auditd_set_priority(config.priority_boost) < 0) {
+		audit_msg(LOG_ERR, "Cannot change priority (%s)",
+			  strerror(errno));
+		free_config(&config);
+		return 1;
+	}
+
 	/* Daemonize or stay in foreground for debugging */
 	if (config.daemonize == D_BACKGROUND) {
 		if (become_daemon() != 0) {
