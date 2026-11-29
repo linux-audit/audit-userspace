@@ -1552,7 +1552,6 @@ static void auditd_tcp_client_handler(struct ev_loop *loop,
 {
 	struct ev_tcp *io = (struct ev_tcp *)_io;
 	int i, r;
-	int total_this_call = 0;
 
 	io->client_active = 1;
 
@@ -1649,15 +1648,9 @@ read_more:
 			io->buffer + io->bufptr,
 			MAX_AUDIT_MESSAGE_LENGTH - io->bufptr);
 
-		if (r < 0 && errno == EAGAIN)
-			r = 0;
-	}
-
-	/* We need to keep track of the difference between "no data
-	 * because it's closed" and "no data because we've read it
-	 * all".  */
-	if (r == 0 && total_this_call > 0) {
-		return;
+		if (r < 0 && (errno == EAGAIN || errno == EWOULDBLOCK ||
+			      errno == EINTR))
+			return;
 	}
 
 	/* If the connection is gracefully closed, the first read we
@@ -1679,8 +1672,6 @@ read_more:
 		close_client(io);
 		return;
 	}
-
-	total_this_call += r;
 
 more_messages:
 #ifdef USE_GSSAPI
@@ -1808,6 +1799,36 @@ more_messages:
 	/* Go back and see if there's more data to read.  */
 	goto read_more;
 }
+
+#ifdef AUDITD_LISTEN_TEST
+/*
+ * Run one plain client read and report whether the connection survived.
+ * @loop: test event loop
+ * @fd: nonblocking test socket
+ * Returns 1 if the handler kept the socket open, or 0 if it closed it.
+ */
+int auditd_listener_test_client_read(struct ev_loop *loop, int fd)
+{
+	ev_tcp *client = calloc(1, sizeof(*client));
+	int saved_transport = transport;
+	int alive;
+
+	if (client == NULL)
+		return -1;
+	transport = T_TCP;
+	ev_io_init(&client->io, auditd_tcp_client_handler, fd, EV_READ);
+	client->next = client_chain;
+	if (client->next)
+		client->next->prev = client;
+	client_chain = client;
+	auditd_tcp_client_handler(loop, &client->io, EV_READ);
+	alive = fcntl(fd, F_GETFD) >= 0;
+	if (alive)
+		close_client(client);
+	transport = saved_transport;
+	return alive;
+}
+#endif
 
 #ifdef HAVE_LIBWRAP
 int allow_severity = LOG_INFO, deny_severity = LOG_NOTICE;

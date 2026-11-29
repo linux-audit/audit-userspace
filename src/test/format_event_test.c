@@ -40,6 +40,7 @@
 #include "ev.h"
 void auditd_listener_test_client_message(int fd, unsigned int length,
 	unsigned char *header);
+int auditd_listener_test_client_read(struct ev_loop *loop, int fd);
 #ifdef HAVE_TLS
 #include "autls.h"
 
@@ -331,6 +332,27 @@ static void test_partial_v2_frame(void)
 		AUDIT_RMW_HEADER_SIZE);
 	assert(close(sockets[0]) == 0);
 	assert(close(sockets[1]) == 0);
+}
+
+/*
+ * An empty nonblocking read keeps the client; real EOF closes it.
+ * Returns nothing.
+ */
+static void test_client_would_block(void)
+{
+	struct ev_loop *loop = ev_default_loop(EVFLAG_AUTO);
+	int sockets[2], flags;
+
+	assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) == 0);
+	flags = fcntl(sockets[0], F_GETFL);
+	assert(flags >= 0);
+	assert(fcntl(sockets[0], F_SETFL, flags | O_NONBLOCK) == 0);
+	assert(auditd_listener_test_client_read(loop, sockets[0]) == 1);
+	assert(close(sockets[1]) == 0);
+
+	assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) == 0);
+	assert(close(sockets[1]) == 0);
+	assert(auditd_listener_test_client_read(loop, sockets[0]) == 0);
 }
 
 /*
@@ -860,6 +882,7 @@ int main(int argc, char *argv[])
 	cleanup_event(e);
 #ifdef AUDITD_LISTEN_TEST
 	test_partial_v2_frame();
+	test_client_would_block();
 #ifdef HAVE_TLS
 	test_tls_requires_accepted_psk_identity();
 	test_tls_acl_reload_preserves_old_state();
