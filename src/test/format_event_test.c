@@ -171,6 +171,7 @@ size_t auditd_gss_test_output_offset(void);
 int auditd_gss_test_is_reading(void);
 int auditd_gss_test_name_authorized(const char *name, const char *service,
 				     const char *realm);
+int auditd_gss_test_record_has_invalid_text(const void *data, size_t length);
 unsigned int auditd_listener_test_close_with_buffer(struct ev_loop *loop,
 						     int test_transport);
 #endif
@@ -473,6 +474,31 @@ static void test_gss_raw_token_at_eof(void)
 
 	assert(auditd_listener_test_close_with_buffer(loop, T_KRB5) == 0);
 	assert(auditd_listener_test_close_with_buffer(loop, T_TCP) == 1);
+}
+
+/*
+ * Binary header zeros are valid; zeros in decrypted record text hide the tag.
+ * Returns nothing.
+ */
+static void test_gss_embedded_nul(void)
+{
+	unsigned char record[AUDIT_RMW_HEADER_SIZE + 8] = { 0 };
+
+	AUDIT_RMW_PACK_HEADER(record, 0, AUDIT_RMW_TYPE_MESSAGE, 8, 1);
+	memcpy(record + AUDIT_RMW_HEADER_SIZE, "abcdefgh", 8);
+	assert(auditd_gss_test_record_has_invalid_text(record,
+		sizeof(record)) == 0);
+	assert(auditd_gss_test_record_has_invalid_text(record,
+		AUDIT_RMW_HEADER_SIZE) == 0);
+	assert(auditd_gss_test_record_has_invalid_text(record,
+		AUDIT_RMW_HEADER_SIZE - 1) == 1);
+	record[AUDIT_RMW_HEADER_SIZE] = 0;
+	assert(auditd_gss_test_record_has_invalid_text(record,
+		sizeof(record)) == 1);
+	record[AUDIT_RMW_HEADER_SIZE] = 'a';
+	record[sizeof(record) - 1] = 0;
+	assert(auditd_gss_test_record_has_invalid_text(record,
+		sizeof(record)) == 1);
 }
 #endif
 
@@ -990,6 +1016,7 @@ int main(int argc, char *argv[])
 		test_gss_blocked_response_write();
 		test_gss_principal_authorization();
 		test_gss_raw_token_at_eof();
+		test_gss_embedded_nul();
 		return 0;
 	}
 #endif
@@ -1070,6 +1097,7 @@ int main(int argc, char *argv[])
 	test_gss_blocked_response_write();
 	test_gss_principal_authorization();
 	test_gss_raw_token_at_eof();
+	test_gss_embedded_nul();
 #endif
 #endif
 	return 0;

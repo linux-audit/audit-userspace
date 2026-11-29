@@ -809,6 +809,23 @@ static int send_token(int sock, gss_buffer_t tok)
 	return 0;
 }
 
+/*
+ * gss_record_has_invalid_text - validate text before the Kerberos tag
+ * @record: decrypted record, including the binary audit header
+ *
+ * The binary header may contain zero bytes, but the text body must not.
+ * A short header or a NUL in the body can hide the appended krb5= tag.
+ * Returns 1 for an invalid record, 0 otherwise.
+ */
+static int gss_record_has_invalid_text(const gss_buffer_desc *record)
+{
+	if (record->length < AUDIT_RMW_HEADER_SIZE)
+		return 1;
+	return memchr((const unsigned char *)record->value +
+			AUDIT_RMW_HEADER_SIZE, 0,
+			record->length - AUDIT_RMW_HEADER_SIZE) != NULL;
+}
+
 static void gss_failure_2(const char *msg, int status, int type)
 {
 	OM_uint32 message_context = 0;
@@ -1726,6 +1743,12 @@ more_messages:
 				"GSS-API decrypted message from %s is too long",
 				sockaddr_to_addr(&io->addr));
 			(void) gss_release_buffer(&minor_status, &utok);
+		} else if (gss_record_has_invalid_text(&utok)) {
+			audit_msg(LOG_ERR,
+				"GSS-API decrypted message from %s "
+				"has a short header or embedded NUL",
+				sockaddr_to_addr(&io->addr));
+			(void) gss_release_buffer(&minor_status, &utok);
 		} else {
 			/* client_message() wants to NUL terminate it,
 			   so copy it to a bigger buffer.  Plus, we
@@ -2545,6 +2568,20 @@ int auditd_gss_test_name_authorized(const char *name, const char *service,
 				     const char *realm)
 {
 	return gss_name_is_authorized(name, service, realm);
+}
+
+/*
+ * auditd_gss_test_record_has_invalid_text - exercise record validation
+ * @data: binary header followed by record text
+ * @length: total byte count
+ *
+ * Returns 1 for a short header or embedded NUL, 0 otherwise.
+ */
+int auditd_gss_test_record_has_invalid_text(const void *data, size_t length)
+{
+	gss_buffer_desc record = { length, (void *)data };
+
+	return gss_record_has_invalid_text(&record);
 }
 #endif
 
