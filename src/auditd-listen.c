@@ -125,6 +125,9 @@ static int use_libwrap = 1;
 static int transport = T_TCP;
 static char msgbuf[MAX_AUDIT_MESSAGE_LENGTH + 1];
 static struct ev_tcp *client_chain = NULL;
+#if defined(AUDITD_LISTEN_TEST) && defined(USE_GSSAPI)
+static unsigned int test_client_message_calls;
+#endif
 static void auditd_tcp_client_handler(struct ev_loop *loop,
 				      struct ev_io *_io, int revents);
 #ifdef USE_GSSAPI
@@ -1491,6 +1494,10 @@ static void client_message (struct ev_tcp *io, unsigned int length,
 	uint32_t type, mlen, seq;
 	int hver, mver;
 
+#if defined(AUDITD_LISTEN_TEST) && defined(USE_GSSAPI)
+	test_client_message_calls++;
+#endif
+
 	if (length >= AUDIT_RMW_HEADER_SIZE &&
 	    AUDIT_RMW_IS_MAGIC (header, length)) {
 		AUDIT_RMW_UNPACK_HEADER (header, hver, mver, type, mlen, seq)
@@ -1662,10 +1669,12 @@ read_more:
 				"client %s socket closed unexpectedly",
 				sockaddr_to_addr(&io->addr));
 
-		/* There may have been a final message without a LF.  */
+		/* GSS buffers contain framed tokens, not plaintext records. */
 		if (io->bufptr) {
-			client_message(io, io->bufptr, io->buffer);
-
+#ifdef USE_GSSAPI
+			if (!USE_GSS)
+#endif
+				client_message(io, io->bufptr, io->buffer);
 		}
 
 		ev_io_stop(loop, _io);
@@ -1827,6 +1836,40 @@ int auditd_listener_test_client_read(struct ev_loop *loop, int fd)
 		close_client(client);
 	transport = saved_transport;
 	return alive;
+}
+#endif
+
+#if defined(AUDITD_LISTEN_TEST) && defined(USE_GSSAPI)
+/*
+ * Feed buffered bytes to an active client's close path.
+ * @loop: test event loop
+ * @test_transport: transport to select for the close path
+ * Returns the number of calls to the plaintext message parser.
+ */
+unsigned int auditd_listener_test_close_with_buffer(struct ev_loop *loop,
+						     int test_transport)
+{
+	ev_tcp *client = calloc(1, sizeof(*client));
+	int pair[2], saved_transport = transport;
+	unsigned int before, calls;
+
+	if (client == NULL)
+		return UINT_MAX;
+	if (socketpair(AF_UNIX, SOCK_STREAM, 0, pair)) {
+		free(client);
+		return UINT_MAX;
+	}
+	client->io.fd = pair[0];
+	client->bufptr = 4;
+	memcpy(client->buffer, "\xfe\x00\x00\xff", 4);
+	ev_io_init(&client->io, auditd_tcp_client_handler, pair[0], EV_READ);
+	close(pair[1]);
+	transport = test_transport;
+	before = test_client_message_calls;
+	auditd_tcp_client_handler(loop, &client->io, EV_READ);
+	calls = test_client_message_calls - before;
+	transport = saved_transport;
+	return calls;
 }
 #endif
 

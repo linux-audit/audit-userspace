@@ -171,6 +171,8 @@ size_t auditd_gss_test_output_offset(void);
 int auditd_gss_test_is_reading(void);
 int auditd_gss_test_name_authorized(const char *name, const char *service,
 				     const char *realm);
+unsigned int auditd_listener_test_close_with_buffer(struct ev_loop *loop,
+						     int test_transport);
 #endif
 #endif
 
@@ -459,6 +461,20 @@ static void test_client_would_block(void)
 	assert(close(sockets[1]) == 0);
 	assert(auditd_listener_test_client_read(loop, sockets[0]) == 0);
 }
+
+#ifdef USE_GSSAPI
+/*
+ * A partial GSS token at EOF must not reach the plaintext record parser.
+ * Returns nothing.
+ */
+static void test_gss_raw_token_at_eof(void)
+{
+	struct ev_loop *loop = ev_default_loop(EVFLAG_AUTO);
+
+	assert(auditd_listener_test_close_with_buffer(loop, T_KRB5) == 0);
+	assert(auditd_listener_test_close_with_buffer(loop, T_TCP) == 1);
+}
+#endif
 
 /*
  * Failed binds must leave no listener and make startup report failure.
@@ -973,6 +989,7 @@ int main(int argc, char *argv[])
 		test_gss_pending_limits();
 		test_gss_blocked_response_write();
 		test_gss_principal_authorization();
+		test_gss_raw_token_at_eof();
 		return 0;
 	}
 #endif
@@ -1052,6 +1069,7 @@ int main(int argc, char *argv[])
 	test_gss_pending_limits();
 	test_gss_blocked_response_write();
 	test_gss_principal_authorization();
+	test_gss_raw_token_at_eof();
 #endif
 #endif
 	return 0;
