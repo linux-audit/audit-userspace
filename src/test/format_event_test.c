@@ -38,6 +38,30 @@
 #include "auditd-listen.h"
 #include "private.h"
 #include "ev.h"
+static int fail_listener_bind;
+static unsigned int listener_bind_calls;
+
+int __real_bind(int fd, const struct sockaddr *addr, socklen_t len);
+int __real_socket(int domain, int type, int protocol);
+
+/* Give the forced-bind test a disposable descriptor in restricted builds. */
+int __wrap_socket(int domain, int type, int protocol)
+{
+	if (fail_listener_bind)
+		return open("/dev/null", O_RDONLY);
+	return __real_socket(domain, type, protocol);
+}
+
+/* Inject bind failure only while the listener startup test requests it. */
+int __wrap_bind(int fd, const struct sockaddr *addr, socklen_t len)
+{
+	listener_bind_calls++;
+	if (fail_listener_bind) {
+		errno = EADDRINUSE;
+		return -1;
+	}
+	return __real_bind(fd, addr, len);
+}
 void auditd_listener_test_client_message(int fd, unsigned int length,
 	unsigned char *header);
 int auditd_listener_test_client_read(struct ev_loop *loop, int fd);
@@ -353,6 +377,26 @@ static void test_client_would_block(void)
 	assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) == 0);
 	assert(close(sockets[1]) == 0);
 	assert(auditd_listener_test_client_read(loop, sockets[0]) == 0);
+}
+
+/*
+ * Failed binds must leave no listener and make startup report failure.
+ * Returns nothing.
+ */
+static void test_listener_all_binds_fail(void)
+{
+	struct daemon_conf config = {
+		.tcp_listen_port = 65531,
+		.tcp_listen_queue = 1,
+		.transport = T_TCP,
+	};
+	struct ev_loop *loop = ev_default_loop(EVFLAG_AUTO);
+
+	listener_bind_calls = 0;
+	fail_listener_bind = 1;
+	assert(auditd_tcp_listen_init(loop, &config) == -1);
+	fail_listener_bind = 0;
+	assert(listener_bind_calls > 0);
 }
 
 /*
@@ -883,6 +927,7 @@ int main(int argc, char *argv[])
 #ifdef AUDITD_LISTEN_TEST
 	test_partial_v2_frame();
 	test_client_would_block();
+	test_listener_all_binds_fail();
 #ifdef HAVE_TLS
 	test_tls_requires_accepted_psk_identity();
 	test_tls_acl_reload_preserves_old_state();

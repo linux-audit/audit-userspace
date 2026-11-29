@@ -3023,13 +3023,12 @@ int auditd_tcp_listen_init(struct ev_loop *loop, struct daemon_conf *config)
 
 		if (bind(listen_socket[nlsocks], runp->ai_addr,
 						runp->ai_addrlen)) {
-			if (errno != EADDRINUSE)
-				audit_msg(LOG_ERR,
+			audit_msg(LOG_ERR,
 				"Cannot bind listener socket to port %ld (%s)",
 				config->tcp_listen_port, strerror(errno));
 			close(listen_socket[nlsocks]);
 			listen_socket[nlsocks] = -1;
-			goto non_fatal;
+			goto next_try;
 		}
 
 		if (listen(listen_socket[nlsocks], config->tcp_listen_queue)) {
@@ -3050,7 +3049,7 @@ int auditd_tcp_listen_init(struct ev_loop *loop, struct daemon_conf *config)
 				listen_socket[nlsocks], EV_READ);
 		tcp_listen_watcher.data = config;
 		ev_io_start(loop, &tcp_listen_watcher);
-non_fatal:
+		// Only sockets with an active accept watcher count as listeners.
 		nlsocks++;
 		if (nlsocks == N_SOCKS)
 			break;
