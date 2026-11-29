@@ -4,6 +4,19 @@
 - auditd: fix V0 dispatch truncating last 16 bytes of events
 - audit log permission repair is now more careful
 - Avoid unsolicited audit log directory permission changes
+- Add fchroot to the Linux 7.3 syscall table
+- Count dropped records and missed plugin deliveries in auditd state reports
+- Preserve split binary records in the af_unix plugin
+- Make auditctl rule deletion fail when the rule list is incomplete
+- Apply aulast --bad and --tty filters to extracted records
+- Fix audisp-remote spool recovery when saved depth differs from config
+- Fail dispatcher startup on queue or worker errors; stabilize reloads
+- Fix auditd listener startup, multiple sockets, and transient TCP reads
+- Reject incomplete remote V2 frames and oversized dispatcher payloads
+- Reject malformed GSS records before dispatch
+- Reject TLS peers that do not select the configured PSK
+- Fix auparse path normalization and incremental feed performance
+- Reject invalid IDS reloads and avoid repeated session reactions
 
 4.2.1
 - Truncate overlong comm values instead of rejecting them
