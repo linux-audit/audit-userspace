@@ -141,11 +141,8 @@ void process_behavior_model(auparse_state_t *au, struct ids_conf *config)
 			//AUDIT_ANOM_SESSION
 			answer |= config->option_session_badness1_reaction;
 			do_reaction(answer, "session_bad", s);
-			if (s->killed >= 1)
-				add_to_score_origin(o, 5);
-			else
-				add_to_score_origin(o, 2);
-			// Mark this threshold as handled for subsequent records.
+			// Score this threshold once per session, whatever the reaction.
+			add_to_score_origin(o, 2);
 			s->killed = 1;
 		}
 	}
