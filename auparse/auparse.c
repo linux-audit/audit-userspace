@@ -1626,7 +1626,7 @@ int ausearch_next_event(auparse_state_t *au)
  */
 static int au_auparse_next_event(auparse_state_t *au, int *malformed)
 {
-	int rc, i, built;
+	int rc, i, new_event;
 	event_list_t *l;
 	au_event_t e;
 
@@ -1768,64 +1768,64 @@ static int au_auparse_next_event(auparse_state_t *au, int *malformed)
 		/*
 		 * Is this an event we have already been building?
 		 */
-		built = 0;
+		l = NULL;
 		for (i = 0; i <= au->au_lo->maxi; i++) {
 			au_lolnode *cur = &au->au_lo->array[i];
-			if (cur->status == EBS_BUILDING) {
-				if (events_are_equal(&cur->l->e, &e)) {
-#ifdef	LOL_EVENTS_DEBUG01
-					if (debug)
-						printf("Adding event to building event\n");
-#endif	/* LOL_EVENTS_DEBUG01 */
-					if (aup_list_append(cur->l, au->cur_buf,
-					    au->list_idx, au->line_number) < 0) {
-						au->cur_buf = NULL;
-						continue;
-					}
-					au->cur_buf = NULL;
-					free((char *)e.host);
-					au_check_events(au,  e.sec);
-#ifdef	LOL_EVENTS_DEBUG01
-					if (debug)
-						print_lol("building",au->au_lo);
-#endif	/* LOL_EVENTS_DEBUG01 */
-					/* we built something, so break out */
-					built++;
-					break;
-				}
+
+			if (cur->status == EBS_BUILDING &&
+			    events_are_equal(&cur->l->e, &e)) {
+				l = cur->l;
+				break;
 			}
 		}
-		if (built)
-			continue;
-
-		/* So create one */
+		new_event = l == NULL;
 #ifdef	LOL_EVENTS_DEBUG01
 		if (debug)
-			printf("First record in new event, initialize event\n");
-#endif	/* LOL_EVENTS_DEBUG01 */
-		if ((l=(event_list_t *)malloc(sizeof(event_list_t))) == NULL) {
-			free((char *)e.host);
-			return -1;
+			printf("%s\n", new_event ?
+			       "First record in new event, initialize event" :
+			       "Adding event to building event");
+#endif
+		if (new_event) {
+			l = malloc(sizeof(*l));
+			if (l == NULL) {
+				free((char *)e.host);
+				return -1;
+			}
+			aup_list_create(l);
+			aup_list_set_event(l, &e);
 		}
-		aup_list_create(l);
-		aup_list_set_event(l, &e);
-		if (aup_list_append(l, au->cur_buf, au->list_idx,
-				    au->line_number) < 0) {
-			au->cur_buf = NULL;
-			aup_list_clear(l);
-			free(l);
+		free((char *)e.host);
+		rc = aup_list_append(l, au->cur_buf, au->list_idx,
+				     au->line_number);
+		au->cur_buf = NULL;	/* append consumes the record */
+		if (rc != 0) {
+			if (new_event) {
+				aup_list_clear(l);
+				free(l);
+			}
+			if (rc < 0) {
+				errno = ENOMEM;
+				return -1;
+			}
+			if (malformed)
+				*malformed = 1;
+			continue;
+		}
+		if (!new_event) {
+			au_check_events(au, e.sec);
+#ifdef	LOL_EVENTS_DEBUG01
+			if (debug)
+				print_lol("building", au->au_lo);
+#endif
 			continue;
 		}
 		// Eat standalone EOE - main event was already marked complete
 		if (l->head->type == AUDIT_EOE) {
-			au->cur_buf = NULL;
 			aup_list_clear(l);
 			free(l);
 			continue;
 		}
 		if (au_lol_append(au->au_lo, l) == NULL) {
-			free((char *)e.host);
-			au->cur_buf = NULL;
 			aup_list_clear(l);
 			free(l);
 #ifdef	LOL_EVENTS_DEBUG01
@@ -1833,8 +1833,6 @@ static int au_auparse_next_event(auparse_state_t *au, int *malformed)
 #endif	/* LOL_EVENTS_DEBUG01 */
 			return -1;
 		}
-		au->cur_buf = NULL;
-		free((char *)e.host);
 		au_check_events(au,  e.sec);
 		if ((l = au_get_ready_event(au, 0)) != NULL) {
 			rnode *r;

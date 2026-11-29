@@ -100,8 +100,24 @@ static char *escape(const char *tmp)
 	return name;
 }
 
-/* This function does the heavy duty work of splitting a record into
- * its little tiny pieces */
+/* Store a synthesized name and its allocated value in the record's nvlist.
+ * Consume value also on failure. Return -1 if either field cannot be stored.
+ */
+static int append_synthetic(nvlist *list, const char *name, char *value)
+{
+	nvnode n = { .name = strdup(name), .val = value };
+
+	if (nvlist_append(list, &n)) {
+		free(n.name);
+		free(value);
+		return -1;
+	}
+	return 0;
+}
+
+/* Split r into fields. Return 0 on success, 1 for a malformed record, or
+ * -1 on allocation failure. The caller owns all fields accumulated in r.
+ */
 static int parse_up_record(rnode* r)
 {
 	char *ptr, *buf, *saved=NULL;
@@ -125,11 +141,8 @@ static int parse_up_record(rnode* r)
 	r->nv.end = r->nv.record + len;
 	ptr = audit_strsplit_r(buf, &saved);
 	// If no fields we have fuzzer induced problems, leave
-	if (ptr == NULL) {
-		free(buf);
-		r->nv.record = NULL;
-		return -1;
-	}
+	if (ptr == NULL)
+		return 1;
 
 	do {	// If there's an '=' sign, its a keeper
 		nvnode n;
@@ -187,61 +200,37 @@ static int parse_up_record(rnode* r)
 					vlen--;
 				}
 			}
-			// Make virtual keys or just store it
-			if (strcmp(n.name, "key") == 0 && *n.val != '(') {
-				if (*n.val == '"') {
-					// This is a normal single key.
-					n.name = strdup("key");
-					char *t = strdup(n.val);
-					n.val = t;
-					if (nvlist_append(&r->nv, &n)) {
-						free(n.name);
-						free(n.val);
-						continue;
-					}
-				} else {
-					// Virtual keys
-					char *key, *ptr2, *saved2;
+			if (strcmp(n.name, "key") == 0) {
+				char *key, *part, *state;
 
-					key = au_unescape(n.val);
-					if (key == NULL) {
-						n.name = strdup("key");
-						n.val = NULL;
-						// Malformed key - save as is
-						if (nvlist_append(&r->nv, &n)) {
-							free(n.name);
-							free(n.val);
-						}
-						continue;
-					}
-					ptr2 = strtok_r(key, key_sep, &saved2);
-					while (ptr2) {
-						n.name = strdup("key");
-						n.val = escape(ptr2);
-						if (nvlist_append(&r->nv, &n)) {
-							free(n.name);
-							free(n.val);
-						}
-						ptr2 = strtok_r(NULL,
-							key_sep, &saved2);
-					}
-					free(key);
+				if (*n.val == '"' || *n.val == '(') {
+					if (append_synthetic(&r->nv, "key",
+							     strdup(n.val)) < 0)
+						return -1;
+					continue;
 				}
-				continue;
-			} else {
-				if (strcmp(n.name, "key") == 0) {
-					// This is a null key
-					n.name = strdup("key");
-					char *t = strdup(n.val);
-					n.val = t;
-					if (nvlist_append(&r->nv, &n)) {
-						free(n.name);
-						free(n.val);
-						continue;
+				// A malformed encoded key is skipped.
+				errno = 0;
+				key = au_unescape(n.val);
+				if (key == NULL) {
+					if (errno == ENOMEM)
+						return -1;
+					continue;
+				}
+				part = strtok_r(key, key_sep, &state);
+				while (part) {
+					if (append_synthetic(&r->nv, "key",
+							     escape(part)) < 0) {
+						free(key);
+						return -1;
 					}
-				} else	// everything not a key
-					nvlist_append(&r->nv, &n);
+					part = strtok_r(NULL, key_sep, &state);
+				}
+				free(key);
+				continue;
 			}
+			if (nvlist_append(&r->nv, &n))
+				return -1;
 
 			// Do some info gathering for use later
 			if (r->nv.cnt == 1 && strcmp(n.name, "node") == 0)
@@ -290,8 +279,11 @@ static int parse_up_record(rnode* r)
 					r->a1 = -1LL;
 			} else if (r->type == AUDIT_CWD) {
 				// most common fuzzing hit: duplicate cwds
-				if (strcmp(n.name, "cwd") == 0 && !r->cwd)
+				if (strcmp(n.name, "cwd") == 0 && !r->cwd) {
 					r->cwd = strdup(n.val);
+					if (r->cwd == NULL)
+						return -1;
+				}
 			}
 		} else if (r->type == AUDIT_AVC || r->type == AUDIT_USER_AVC) {
 			// We special case these 2 fields because selinux
@@ -302,6 +294,8 @@ static int parse_up_record(rnode* r)
 				if (strncmp(ptr, "avc", 3) == 0)
 					continue;
 				n.name = strdup("seresult");
+				if (n.name == NULL)
+					return -1;
 			} else if (nvlist_get_cnt(&r->nv) == (2 + offset)) {
 				// skip over open brace
 				if (*ptr == '{') {
@@ -312,12 +306,8 @@ static int parse_up_record(rnode* r)
 					ptr = audit_strsplit_r(NULL, &saved);
 					while (ptr && *ptr != '}') {
 						clen = strlen(ptr);
-						if ((clen+1) >= (256-total)) {
-						   if (nvlist_get_cnt(&r->nv)
-									 == 0)
-								free(buf);
-							return -1;
-						}
+						if ((clen+1) >= (256-total))
+							return 1;
 						if (tmpctx[0]) {
 							to = stpcpy(to, ",");
 							total++;
@@ -327,36 +317,25 @@ static int parse_up_record(rnode* r)
 						ptr = audit_strsplit_r(NULL,
 								 &saved);
 					}
-					n.name = strdup("seperms");
-					n.val = strdup(tmpctx);
-					if (nvlist_append(&r->nv, &n)) {
-						free(n.name);
-						free(n.val);
-					}
-					continue;
+					if (append_synthetic(&r->nv, "seperms",
+							     strdup(tmpctx)) < 0)
+						return -1;
 				}
+				continue;
 			} else
 				continue;
 
 			n.val = ptr;
 			if (nvlist_append(&r->nv, &n)) {
-				/* n.val belongs to the record; n.name is synthesized. */
+				/* n.val belongs to the record. */
 				free(n.name);
+				return -1;
 			}
 		}
 	} while((ptr = audit_strsplit_r(NULL, &saved)));
 
-	// If for some reason it was useless, delete buf
-	if (r->nv.cnt == 0) {
-		free(buf);
-		r->nv.record = NULL;
-		r->nv.end = NULL;
-		free((void *)r->cwd);
-		r->cwd = NULL;
-	}
-
-	r->nv.cur = 0;	// reset to beginning
-	return 0;
+	r->nv.cur = 0;
+	return r->nv.cnt == 0;
 }
 /* aup_list_append - add a record to an event list
  * @l: event list receiving the record
@@ -364,7 +343,7 @@ static int parse_up_record(rnode* r)
  * @list_idx: source-list index for the record
  * @line_number: source line number for the record
  *
- * Return: 0 on success or -1 on error.
+ * Return: 0 on success, 1 for malformed input, or -1 on allocation failure.
  */
 int aup_list_append(event_list_t *l, char *record, int list_idx,
 	unsigned int line_number)
@@ -373,7 +352,7 @@ int aup_list_append(event_list_t *l, char *record, int list_idx,
 	rnode* r;
 
 	if (record == NULL)
-		return -1;
+		return 1;
 
 	// First step is build rnode
 	r = malloc(sizeof(rnode));
@@ -397,6 +376,16 @@ int aup_list_append(event_list_t *l, char *record, int list_idx,
 	r->next = NULL;
 	nvlist_create(&r->nv);
 
+	/* Publish only complete records. Until then r owns its private cwd. */
+	rc = parse_up_record(r);
+	if (rc != 0) {
+		nvlist_clear(&r->nv, 1);
+		free((void *)r->cwd);
+		free(r->record);
+		free(r);
+		return rc;
+	}
+
 	// if we are at top, fix this up
 	if (l->head == NULL)
 		l->head = r;
@@ -408,11 +397,6 @@ int aup_list_append(event_list_t *l, char *record, int list_idx,
 	// make newnode current
 	l->cur = r;
 	l->cnt++;
-
-	// Then parse the record up into nvlist
-	rc = parse_up_record(r);
-	if (r->nv.cnt == 0) // This is fuzzer induced, return an error.
-		rc = -1;
 
 	if (r->cwd) {
 		/* Record cwd pointers borrow the event cwd. A duplicate CWD
@@ -428,7 +412,7 @@ int aup_list_append(event_list_t *l, char *record, int list_idx,
 		free((void *)l->cwd);
 		l->cwd = r->cwd;
 	}
-	return rc;
+	return 0;
 }
 
 void aup_list_clear(event_list_t* l)
