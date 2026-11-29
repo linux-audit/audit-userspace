@@ -104,7 +104,8 @@ format_event_test_SOURCES += \
         ${top_srcdir}/src/auditd-listen.c
 format_event_test_CFLAGS += -DAUDITD_LISTEN_TEST
 format_event_test_LDFLAGS = ${AM_LDFLAGS} -Wl,--wrap=bind \
-	-Wl,--wrap=socket
+	-Wl,--wrap=socket -Wl,--wrap=listen \
+	-Wl,--wrap=getaddrinfo -Wl,--wrap=freeaddrinfo
 if ENABLE_TLS
 format_event_test_CFLAGS += -I${top_srcdir}/autls $(OPENSSL_CFLAGS)
 format_event_test_CFLAGS += -DAUDITD_EXE=\"$(sbindir)/auditd\"

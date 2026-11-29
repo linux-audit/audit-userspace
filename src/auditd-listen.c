@@ -118,7 +118,7 @@ typedef struct ev_tcp {
 #define N_SOCKS	4
 static int listen_socket[N_SOCKS];
 static int nlsocks;
-static struct ev_io tcp_listen_watcher;
+static struct ev_io tcp_listen_watcher[N_SOCKS];
 static struct ev_periodic periodic_watcher;
 static unsigned min_port, max_port, max_per_addr;
 static int use_libwrap = 1;
@@ -2356,8 +2356,9 @@ void auditd_gss_test_start_listener(struct ev_loop *loop, int fd,
 	min_port = 0;
 	max_port = 65535;
 	max_per_addr = per_address;
-	ev_io_init(&tcp_listen_watcher, auditd_tcp_listen_handler, fd, EV_READ);
-	ev_io_start(loop, &tcp_listen_watcher);
+	ev_io_init(&tcp_listen_watcher[0], auditd_tcp_listen_handler, fd,
+		EV_READ);
+	ev_io_start(loop, &tcp_listen_watcher[0]);
 }
 
 /*
@@ -2368,7 +2369,7 @@ void auditd_gss_test_start_listener(struct ev_loop *loop, int fd,
  */
 void auditd_gss_test_stop_listener(struct ev_loop *loop)
 {
-	ev_io_stop(loop, &tcp_listen_watcher);
+	ev_io_stop(loop, &tcp_listen_watcher[0]);
 	while (gss_handshake_chain)
 		abort_gss_handshake(loop, gss_handshake_chain);
 	gss_handshake_timeout = 5.0;
@@ -3045,10 +3046,10 @@ int auditd_tcp_listen_init(struct ev_loop *loop, struct daemon_conf *config)
 			 p ? p->p_name: "?");
 		endprotoent();
 
-		ev_io_init(&tcp_listen_watcher, auditd_tcp_listen_handler,
+		ev_io_init(&tcp_listen_watcher[nlsocks], auditd_tcp_listen_handler,
 				listen_socket[nlsocks], EV_READ);
-		tcp_listen_watcher.data = config;
-		ev_io_start(loop, &tcp_listen_watcher);
+		tcp_listen_watcher[nlsocks].data = config;
+		ev_io_start(loop, &tcp_listen_watcher[nlsocks]);
 		// Only sockets with an active accept watcher count as listeners.
 		nlsocks++;
 		if (nlsocks == N_SOCKS)
@@ -3131,9 +3132,9 @@ void auditd_tcp_listen_uninit(struct ev_loop *loop, struct daemon_conf *config)
 		return;
 
 
-	ev_io_stop(loop, &tcp_listen_watcher);
 	while (nlsocks > 0) {
 		nlsocks--;
+		ev_io_stop(loop, &tcp_listen_watcher[nlsocks]);
 		close(listen_socket[nlsocks]);
 	}
 
@@ -3172,6 +3173,22 @@ void auditd_tcp_listen_uninit(struct ev_loop *loop, struct daemon_conf *config)
 		ev_periodic_stop(loop, &periodic_watcher);
 	transport = T_TCP;
 }
+
+#ifdef AUDITD_LISTEN_TEST
+/*
+ * Count accept watchers still active in the test loop.
+ * Returns the number of active listener watchers.
+ */
+int auditd_listener_test_active_watchers(void)
+{
+	int i, active = 0;
+
+	for (i = 0; i < N_SOCKS; i++)
+		if (ev_is_active(&tcp_listen_watcher[i]))
+			active++;
+	return active;
+}
+#endif
 
 static void periodic_reconfigure(const struct daemon_conf *config)
 {

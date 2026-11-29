@@ -22,6 +22,7 @@
 #include <assert.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <netdb.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,22 +41,101 @@
 #include "ev.h"
 static int fail_listener_bind;
 static unsigned int listener_bind_calls;
+static int fake_two_listeners;
+static int fake_listener_peers[2];
+static unsigned int fake_listener_sockets;
+static struct addrinfo fake_listener_ai[2];
+static struct sockaddr_in fake_listener_addr[2];
 
 int __real_bind(int fd, const struct sockaddr *addr, socklen_t len);
 int __real_socket(int domain, int type, int protocol);
+int __real_listen(int fd, int backlog);
+int __real_getaddrinfo(const char *node, const char *service,
+	const struct addrinfo *hints, struct addrinfo **result);
+void __real_freeaddrinfo(struct addrinfo *result);
 
-/* Give the forced-bind test a disposable descriptor in restricted builds. */
+/*
+ * Supply two IPv4 candidates to exercise separate listener slots.
+ * @node, @service, @hints: passed to libc outside this test case
+ * @result: receives the synthetic list or libc's result
+ * Returns 0 for the test list, otherwise libc's status.
+ */
+int __wrap_getaddrinfo(const char *node, const char *service,
+	const struct addrinfo *hints, struct addrinfo **result)
+{
+	int i;
+
+	if (!fake_two_listeners)
+		return __real_getaddrinfo(node, service, hints, result);
+	memset(fake_listener_ai, 0, sizeof(fake_listener_ai));
+	memset(fake_listener_addr, 0, sizeof(fake_listener_addr));
+	for (i = 0; i < 2; i++) {
+		fake_listener_addr[i].sin_family = AF_INET;
+		fake_listener_addr[i].sin_port = htons(65530);
+		fake_listener_addr[i].sin_addr.s_addr =
+			htonl(INADDR_LOOPBACK + i);
+		fake_listener_ai[i].ai_family = AF_INET;
+		fake_listener_ai[i].ai_socktype = SOCK_STREAM;
+		fake_listener_ai[i].ai_protocol = IPPROTO_TCP;
+		fake_listener_ai[i].ai_addr =
+			(struct sockaddr *)&fake_listener_addr[i];
+		fake_listener_ai[i].ai_addrlen = sizeof(fake_listener_addr[i]);
+	}
+	fake_listener_ai[0].ai_next = &fake_listener_ai[1];
+	*result = fake_listener_ai;
+	return 0;
+}
+
+/*
+ * Release a libc address list, but leave the static test list intact.
+ * @result: list supplied by the wrapped getaddrinfo
+ * Returns nothing.
+ */
+void __wrap_freeaddrinfo(struct addrinfo *result)
+{
+	if (result != fake_listener_ai)
+		__real_freeaddrinfo(result);
+}
+
+/*
+ * Supply socketpair descriptors for listener tests without network access.
+ * @domain, @type, @protocol: passed to libc outside listener tests
+ * Returns a test descriptor or libc's socket result.
+ */
 int __wrap_socket(int domain, int type, int protocol)
 {
+	if (fake_two_listeners) {
+		int pair[2];
+
+		assert(fake_listener_sockets < 2);
+		if (socketpair(AF_UNIX, SOCK_STREAM, 0, pair))
+			return -1;
+		fake_listener_peers[fake_listener_sockets++] = pair[1];
+		return pair[0];
+	}
 	if (fail_listener_bind)
 		return open("/dev/null", O_RDONLY);
 	return __real_socket(domain, type, protocol);
+}
+
+/*
+ * Accept the synthetic socketpair listener without calling listen.
+ * @fd, @backlog: passed to libc outside this test case
+ * Returns 0 for the test listener, otherwise libc's status.
+ */
+int __wrap_listen(int fd, int backlog)
+{
+	if (fake_two_listeners)
+		return 0;
+	return __real_listen(fd, backlog);
 }
 
 /* Inject bind failure only while the listener startup test requests it. */
 int __wrap_bind(int fd, const struct sockaddr *addr, socklen_t len)
 {
 	listener_bind_calls++;
+	if (fake_two_listeners)
+		return 0;
 	if (fail_listener_bind) {
 		errno = EADDRINUSE;
 		return -1;
@@ -65,6 +145,7 @@ int __wrap_bind(int fd, const struct sockaddr *addr, socklen_t len)
 void auditd_listener_test_client_message(int fd, unsigned int length,
 	unsigned char *header);
 int auditd_listener_test_client_read(struct ev_loop *loop, int fd);
+int auditd_listener_test_active_watchers(void);
 #ifdef HAVE_TLS
 #include "autls.h"
 
@@ -397,6 +478,32 @@ static void test_listener_all_binds_fail(void)
 	assert(auditd_tcp_listen_init(loop, &config) == -1);
 	fail_listener_bind = 0;
 	assert(listener_bind_calls > 0);
+}
+
+/*
+ * Each successful socket needs its own watcher until listener shutdown.
+ * Returns nothing.
+ */
+static void test_multiple_listener_watchers(void)
+{
+	struct daemon_conf config = {
+		.tcp_listen_port = 65530,
+		.tcp_listen_queue = 1,
+		.transport = T_TCP,
+	};
+	struct ev_loop *loop = ev_default_loop(EVFLAG_AUTO);
+	int i;
+
+	fake_listener_sockets = 0;
+	fake_two_listeners = 1;
+	assert(auditd_tcp_listen_init(loop, &config) == 0);
+	assert(fake_listener_sockets == 2);
+	assert(auditd_listener_test_active_watchers() == 2);
+	auditd_tcp_listen_uninit(loop, &config);
+	assert(auditd_listener_test_active_watchers() == 0);
+	for (i = 0; i < 2; i++)
+		assert(close(fake_listener_peers[i]) == 0);
+	fake_two_listeners = 0;
 }
 
 /*
@@ -928,6 +1035,7 @@ int main(int argc, char *argv[])
 	test_partial_v2_frame();
 	test_client_would_block();
 	test_listener_all_binds_fail();
+	test_multiple_listener_watchers();
 #ifdef HAVE_TLS
 	test_tls_requires_accepted_psk_identity();
 	test_tls_acl_reload_preserves_old_state();
