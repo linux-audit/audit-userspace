@@ -98,7 +98,6 @@ typedef struct ev_tcp {
 	int gss_token_from_gss;
 	int in_gss_handshake_chain;
 	char *remote_name;
-	int remote_name_len;
 #endif
 #ifdef HAVE_TLS
 	SSL *ssl;
@@ -826,6 +825,33 @@ static int gss_record_has_invalid_text(const gss_buffer_desc *record)
 			record->length - AUDIT_RMW_HEADER_SIZE) != NULL;
 }
 
+/*
+ * append_gss_attribution - append a complete Kerberos source tag
+ * @buffer: record buffer with room for MAX_AUDIT_MESSAGE_LENGTH bytes
+ * @length: input length, updated only when the complete tag fits
+ * @name: authenticated client principal
+ *
+ * client_message() caps its terminator at MAX_AUDIT_MESSAGE_LENGTH - 1.
+ * Reserve that byte for NUL so it cannot silently cut off the trusted tag.
+ * Returns 0 on success, -1 if the tag cannot fit.
+ */
+static int append_gss_attribution(unsigned char *buffer, size_t *length,
+				  const char *name)
+{
+	size_t available;
+	int written;
+
+	if (*length >= MAX_AUDIT_MESSAGE_LENGTH || name == NULL)
+		return -1;
+	available = MAX_AUDIT_MESSAGE_LENGTH - *length;
+	written = snprintf((char *)buffer + *length, available,
+			   " krb5=%s", name);
+	if (written < 0 || (size_t)written >= available)
+		return -1;
+	*length += written;
+	return 0;
+}
+
 static void gss_failure_2(const char *msg, int status, int type)
 {
 	OM_uint32 message_context = 0;
@@ -1069,7 +1095,6 @@ static int authorize_gss_client(struct ev_tcp *client)
 	}
 	memcpy(client->remote_name, name.value, name.length);
 	client->remote_name[name.length] = 0;
-	client->remote_name_len = name.length;
 	gss_release_buffer(&minor_status, &name);
 
 	audit_msg(LOG_INFO, "GSS-API authenticated connection from: %s",
@@ -1750,17 +1775,23 @@ more_messages:
 				sockaddr_to_addr(&io->addr));
 			(void) gss_release_buffer(&minor_status, &utok);
 		} else {
+			size_t record_len = utok.length;
+
 			/* client_message() wants to NUL terminate it,
 			   so copy it to a bigger buffer.  Plus, we
 			   want to add our own tag.  */
-			memcpy(msgbuf, utok.value, utok.length);
-			while (utok.length > 0 && msgbuf[utok.length-1] == '\n')
-				utok.length --;
-			snprintf(msgbuf + utok.length,
-				MAX_AUDIT_MESSAGE_LENGTH - utok.length,
-				" krb5=%s", io->remote_name);
-			utok.length += 6 + io->remote_name_len;
-			client_message (io, utok.length, msgbuf);
+			memcpy(msgbuf, utok.value, record_len);
+			while (record_len > 0 && msgbuf[record_len-1] == '\n')
+				record_len--;
+			if (append_gss_attribution(msgbuf, &record_len,
+						   io->remote_name))
+				audit_msg(LOG_ERR,
+					"GSS-API decrypted message from %s "
+					"has no room for krb5 attribution; "
+					"record rejected",
+					sockaddr_to_addr(&io->addr));
+			else
+				client_message(io, record_len, msgbuf);
 			gss_release_buffer(&minor_status, &utok);
 		}
 	} else
@@ -2582,6 +2613,20 @@ int auditd_gss_test_record_has_invalid_text(const void *data, size_t length)
 	gss_buffer_desc record = { length, (void *)data };
 
 	return gss_record_has_invalid_text(&record);
+}
+
+/*
+ * auditd_gss_test_append_attribution - exercise the real tag append boundary
+ * @buffer: test record buffer
+ * @length: test record length, updated on success
+ * @name: authenticated principal to append
+ *
+ * Returns 0 when the full tag fits, -1 otherwise.
+ */
+int auditd_gss_test_append_attribution(unsigned char *buffer, size_t *length,
+				      const char *name)
+{
+	return append_gss_attribution(buffer, length, name);
 }
 #endif
 

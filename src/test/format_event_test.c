@@ -172,6 +172,8 @@ int auditd_gss_test_is_reading(void);
 int auditd_gss_test_name_authorized(const char *name, const char *service,
 				     const char *realm);
 int auditd_gss_test_record_has_invalid_text(const void *data, size_t length);
+int auditd_gss_test_append_attribution(unsigned char *buffer, size_t *length,
+				      const char *name);
 unsigned int auditd_listener_test_close_with_buffer(struct ev_loop *loop,
 						     int test_transport);
 #endif
@@ -499,6 +501,37 @@ static void test_gss_embedded_nul(void)
 	record[sizeof(record) - 1] = 0;
 	assert(auditd_gss_test_record_has_invalid_text(record,
 		sizeof(record)) == 1);
+}
+
+/*
+ * A GSS record is accepted only when its full principal tag and NUL fit.
+ * Returns nothing.
+ */
+static void test_gss_attribution_capacity(void)
+{
+	unsigned char record[MAX_AUDIT_MESSAGE_LENGTH + 1];
+	const char *name = "audit/client@EXAMPLE.COM";
+	size_t length, tag_len = 6 + strlen(name);
+
+	memset(record, 'A', sizeof(record));
+	length = AUDIT_RMW_HEADER_SIZE + 8;
+	assert(auditd_gss_test_append_attribution(record, &length, name) == 0);
+	assert(length == AUDIT_RMW_HEADER_SIZE + 8 + tag_len);
+	assert(strcmp((char *)record + AUDIT_RMW_HEADER_SIZE + 8,
+		" krb5=audit/client@EXAMPLE.COM") == 0);
+
+	length = MAX_AUDIT_MESSAGE_LENGTH - 1 - tag_len;
+	assert(auditd_gss_test_append_attribution(record, &length, name) == 0);
+	assert(length == MAX_AUDIT_MESSAGE_LENGTH - 1);
+	assert(strcmp((char *)record + length - tag_len,
+		" krb5=audit/client@EXAMPLE.COM") == 0);
+
+	length = MAX_AUDIT_MESSAGE_LENGTH - tag_len;
+	assert(auditd_gss_test_append_attribution(record, &length, name) == -1);
+	assert(length == MAX_AUDIT_MESSAGE_LENGTH - tag_len);
+	length = MAX_AUDIT_MESSAGE_LENGTH;
+	assert(auditd_gss_test_append_attribution(record, &length, name) == -1);
+	assert(length == MAX_AUDIT_MESSAGE_LENGTH);
 }
 #endif
 
@@ -1017,6 +1050,7 @@ int main(int argc, char *argv[])
 		test_gss_principal_authorization();
 		test_gss_raw_token_at_eof();
 		test_gss_embedded_nul();
+		test_gss_attribution_capacity();
 		return 0;
 	}
 #endif
@@ -1098,6 +1132,7 @@ int main(int argc, char *argv[])
 	test_gss_principal_authorization();
 	test_gss_raw_token_at_eof();
 	test_gss_embedded_nul();
+	test_gss_attribution_capacity();
 #endif
 #endif
 	return 0;
