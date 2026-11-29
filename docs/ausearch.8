@@ -44,7 +44,9 @@ A checkpoint is achieved by recording the last completed event output along with
 number and inode of the file the last completed event appeared in \fIcheckpoint-file\fP. On a subsequent invocation,
 ausearch will load this checkpoint data and as it processes the log files, it will discard all
 complete events until it matches the checkpointed one. At this point, it will start
-outputting complete events.
+outputting complete events. The checkpoint is replaced after a successful write,
+so its directory must be writable by ausearch. Existing symlinks are followed.
+Hard links to the previous checkpoint retain its previous contents.
 
 Should the file or the last checkpointed event not be found, one of a number of errors will result and ausearch will terminate. See \fBEXIT STATUS\fP for detail.
 

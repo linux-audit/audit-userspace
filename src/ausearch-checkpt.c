@@ -20,6 +20,8 @@
 #include <stdlib.h>
 #include <errno.h>
 #include <sys/stat.h>
+#include <sys/xattr.h>
+#include <fcntl.h>
 #include <unistd.h>
 #include <string.h>
 #include <stdio.h>
@@ -120,30 +122,137 @@ void free_ChkPtMemory(void)
 	chkpt_input_levent.node = NULL;
 }
 
-/*
- * Save the checkpoint to the given file
- * Returns:
- * 1	io error
- * 0	OK
+/* Write checkpoint state to fd. Return the byte count or -1 on error. */
+static int write_checkpoint(int fd)
+{
+	// Write the inode in decimal to make ls -i easier to use.
+	return dprintf(fd, "dev=0x%" PRIX64 "\ninode=%" PRIu64 "\n"
+		       "output=%s %lld.%03u:%lu 0x%X\n",
+		       (uint64_t)checkpt_dev, (uint64_t)checkpt_ino,
+		       last_event.node ? last_event.node : "-",
+		       (long long)last_event.sec, last_event.milli,
+		       last_event.serial, (unsigned int)last_event.type);
+}
+
+/* Copy the named access attribute from old to the replacement fd.
+ * Avoid relabeling if the filesystem already supplied the correct value.
+ * Return 0 on success or -1 with errno set.
+ */
+static int copy_access_attr(int old, int fd, const char *name)
+{
+	ssize_t len = fgetxattr(old, name, NULL, 0);
+	char *value;
+	int rc = 0;
+
+	if (len < 0) {
+		if (errno == ENOTSUP)
+			return 0;
+		if (errno != ENODATA)
+			return -1;
+		/* A directory default ACL may have been inherited by fd. */
+		if (fgetxattr(fd, name, NULL, 0) < 0)
+			return errno == ENODATA ? 0 : -1;
+		return fremovexattr(fd, name);
+	}
+	/* Supply nonzero capacity even if the attribute was empty. */
+	if (len == 0)
+		len = 1;
+	value = malloc(2 * len);
+	if (value == NULL)
+		return -1;
+	len = fgetxattr(old, name, value, len);
+	if (len < 0)
+		rc = -1;
+	else if (fgetxattr(fd, name, value + len, len) != len ||
+		 memcmp(value, value + len, len))
+		rc = fsetxattr(fd, name, value, len, 0);
+	free(value);
+	return rc;
+}
+
+/* Keep the original fd's owner and access controls on its replacement.
+ * Return 0 on success or -1 on failure, leaving the old checkpoint intact.
+ */
+static int copy_checkpoint_access(int old, int fd)
+{
+	struct stat st;
+
+	if (fstat(old, &st) < 0 || fchown(fd, st.st_uid, st.st_gid) < 0 ||
+	    fchmod(fd, st.st_mode & 0777) < 0 ||
+	    copy_access_attr(old, fd, "system.posix_acl_access") < 0)
+		return -1;
+	return copy_access_attr(old, fd, "security.selinux");
+}
+
+/* Replace fn after the complete checkpoint has been written and closed.
+ * Record any failure in checkpt_failure for the caller's exit status.
  */
 void save_ChkPt(const char *fn)
 {
-	FILE *fd;
+	struct stat st;
+	char *target = NULL, *dir = NULL, *tmp = NULL;
+	int fd, err, old = -1;
 
-	if ((fd = fopen(fn, "w")) == NULL) {
-		fprintf(stderr, "Cannot open checkpoint file - %s: %s\n",
-			fn, strerror(errno));
-		checkpt_failure |= CP_STATUSIO;
-		return;
+	/* Follow an existing checkpoint symlink when choosing the target
+	 * directory. Never rename a regular file over a device or FIFO.
+	 */
+	if (lstat(fn, &st) == 0) {
+		target = realpath(fn, NULL);
+		if (target == NULL || stat(target, &st) < 0)
+			goto fail;
+		if (!S_ISREG(st.st_mode)) {
+			errno = EINVAL;
+			goto fail;
+		}
+		old = open(target, O_WRONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+		if (old < 0)
+			goto fail;
+	} else if (errno != ENOENT)
+		goto fail;
+
+	/* A private staging directory lets open apply the ordinary umask
+	 * and directory default ACL to a newly created checkpoint.
+	 */
+	if (asprintf(&dir, "%s.XXXXXX", target ? target : fn) < 0) {
+		dir = NULL;
+		goto fail;
 	}
-	// Write the inode in decimal to make ls -i easier to use.
-	fprintf(fd, "dev=0x%" PRIX64 "\ninode=%" PRIu64 "\n",
-		(uint64_t)checkpt_dev, (uint64_t)checkpt_ino);
-	fprintf(fd, "output=%s %lld.%03u:%lu 0x%X\n",
-		last_event.node ? last_event.node : "-",
-		(long long int)last_event.sec, last_event.milli,
-		last_event.serial, (unsigned int)last_event.type);
-	fclose(fd);
+	if (mkdtemp(dir) == NULL)
+		goto fail;
+	if (asprintf(&tmp, "%s/checkpoint", dir) < 0) {
+		tmp = NULL;
+		goto discard_dir;
+	}
+	fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666);
+	if (fd < 0)
+		goto discard_dir;
+	if (write_checkpoint(fd) < 0 ||
+	    (old >= 0 && copy_checkpoint_access(old, fd) < 0) ||
+	    fsync(fd) < 0) {
+		err = errno;
+		close(fd);
+	} else if (close(fd) < 0 || rename(tmp, target ? target : fn) < 0)
+		err = errno;
+	else {
+		rmdir(dir);
+		goto out;
+	}
+	unlink(tmp);
+	errno = err;
+discard_dir:
+	err = errno;
+	rmdir(dir);
+	errno = err;
+fail:
+	fprintf(stderr, "Cannot save checkpoint file - %s: %s\n",
+		fn, strerror(errno));
+	checkpt_failure |= CP_STATUSIO;
+out:
+	if (old >= 0)
+		close(old);
+	free(tmp);
+	free(dir);
+	free(target);
 }
 
 /*
