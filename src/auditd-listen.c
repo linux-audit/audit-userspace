@@ -1491,8 +1491,13 @@ static void client_message (struct ev_tcp *io, unsigned int length,
 	uint32_t type, mlen, seq;
 	int hver, mver;
 
-	if (AUDIT_RMW_IS_MAGIC (header, length)) {
+	if (length >= AUDIT_RMW_HEADER_SIZE &&
+	    AUDIT_RMW_IS_MAGIC (header, length)) {
 		AUDIT_RMW_UNPACK_HEADER (header, hver, mver, type, mlen, seq)
+		// The close path can pass a truncated final frame here.
+		if (mlen > MAX_AUDIT_MESSAGE_LENGTH ||
+		    length - AUDIT_RMW_HEADER_SIZE < mlen)
+			return;
 
 		size_t term_idx;
 
@@ -1520,6 +1525,27 @@ static void client_message (struct ev_tcp *io, unsigned int length,
 		header[term_idx] = ch;
 	}
 }
+
+#ifdef AUDITD_LISTEN_TEST
+/*
+ * Feed a frame to client_message with a plain test socket.
+ * @fd: socket that receives an ACK for a valid heartbeat
+ * @length: number of bytes actually received
+ * @header: buffer holding those bytes and possibly stale trailing bytes
+ * Returns nothing.
+ */
+void auditd_listener_test_client_message(int fd, unsigned int length,
+	unsigned char *header)
+{
+	ev_tcp client = { 0 };
+	int saved_transport = transport;
+
+	client.io.fd = fd;
+	transport = T_TCP;
+	client_message(&client, length, header);
+	transport = saved_transport;
+}
+#endif
 
 static void auditd_tcp_client_handler(struct ev_loop *loop,
 			struct ev_io *_io, int revents)

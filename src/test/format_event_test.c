@@ -36,7 +36,10 @@
 #include "common.h"
 #ifdef AUDITD_LISTEN_TEST
 #include "auditd-listen.h"
+#include "private.h"
 #include "ev.h"
+void auditd_listener_test_client_message(int fd, unsigned int length,
+	unsigned char *header);
 #ifdef HAVE_TLS
 #include "autls.h"
 
@@ -299,6 +302,37 @@ static void test_tls_init_failure_does_not_start_listener(void)
 #endif
 
 #ifdef AUDITD_LISTEN_TEST
+/*
+ * A partial V2 header or body must not generate a heartbeat ACK.
+ * Returns nothing.
+ */
+static void test_partial_v2_frame(void)
+{
+	unsigned char header[AUDIT_RMW_HEADER_SIZE + 2] = { 0 };
+	unsigned char ack[AUDIT_RMW_HEADER_SIZE];
+	int sockets[2];
+
+	assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) == 0);
+	AUDIT_RMW_PACK_HEADER(header, 0, AUDIT_RMW_TYPE_HEARTBEAT, 0, 17);
+	auditd_listener_test_client_message(sockets[0], 4, header);
+	assert(recv(sockets[1], ack, sizeof(ack), MSG_DONTWAIT) == -1);
+	assert(errno == EAGAIN || errno == EWOULDBLOCK);
+
+	AUDIT_RMW_PACK_HEADER(header, 0, AUDIT_RMW_TYPE_HEARTBEAT, 1, 18);
+	auditd_listener_test_client_message(sockets[0],
+		AUDIT_RMW_HEADER_SIZE, header);
+	assert(recv(sockets[1], ack, sizeof(ack), MSG_DONTWAIT) == -1);
+	assert(errno == EAGAIN || errno == EWOULDBLOCK);
+
+	AUDIT_RMW_PACK_HEADER(header, 0, AUDIT_RMW_TYPE_HEARTBEAT, 0, 19);
+	auditd_listener_test_client_message(sockets[0],
+		AUDIT_RMW_HEADER_SIZE, header);
+	assert(recv(sockets[1], ack, sizeof(ack), MSG_DONTWAIT) ==
+		AUDIT_RMW_HEADER_SIZE);
+	assert(close(sockets[0]) == 0);
+	assert(close(sockets[1]) == 0);
+}
+
 /*
  * test_krb5_key_file_reconfigure - transfer the reloaded Kerberos key path
  *
@@ -825,6 +859,7 @@ int main(int argc, char *argv[])
 	}
 	cleanup_event(e);
 #ifdef AUDITD_LISTEN_TEST
+	test_partial_v2_frame();
 #ifdef HAVE_TLS
 	test_tls_requires_accepted_psk_identity();
 	test_tls_acl_reload_preserves_old_state();
