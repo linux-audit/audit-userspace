@@ -1679,6 +1679,17 @@ static int tls_connect(void)
 		}
 	}
 
+	/* TLS 1.3 reports an accepted external PSK as a reused session.
+	 * This client has no session cache and supplies no resumption session,
+	 * so a certificate handshake must not authenticate the collector. */
+	if (SSL_session_reused(tls_ssl) != 1) {
+		syslog(LOG_ERR,
+			"TLS peer %s did not select the configured PSK; "
+			"rejecting connection", config.remote_server);
+		tls_disconnect();
+		return -1;
+	}
+
 #ifdef HAVE_SSL_GROUP_TO_NAME
 	kex_name = SSL_group_to_name(tls_ssl,
 			SSL_get_negotiated_group(tls_ssl));

@@ -1042,16 +1042,20 @@ static int test_client_psk_cb(SSL *ssl, const EVP_MD *md,
 /*
  * try_bio_pair_handshake - attempt a TLS 1.3 PSK handshake using shared
  * memory BIOs (the same pattern OpenSSL's own test suite uses)
+ * @psk_selected: optional output for the negotiated PSK result
  *
  * Returns 1 if PSK handshake succeeds, 0 if it fails.
  */
-static int try_bio_pair_handshake(void)
+static int try_bio_pair_handshake(int *psk_selected)
 {
 	SSL_CTX *server_ctx = NULL, *client_ctx = NULL;
 	SSL *server_ssl = NULL, *client_ssl = NULL;
 	BIO *s_to_c = NULL, *c_to_s = NULL;
 	int result = 0;
 	int i;
+
+	if (psk_selected)
+		*psk_selected = 0;
 
 	server_ctx = SSL_CTX_new(TLS_server_method());
 	client_ctx = SSL_CTX_new(TLS_client_method());
@@ -1063,6 +1067,8 @@ static int try_bio_pair_handshake(void)
 	SSL_CTX_set_max_early_data(server_ctx, 0);
 	SSL_CTX_set_max_early_data(client_ctx, 0);
 	SSL_CTX_set_num_tickets(server_ctx, 0);
+	SSL_CTX_set_session_cache_mode(client_ctx, SSL_SESS_CACHE_OFF);
+	SSL_CTX_set_options(client_ctx, SSL_OP_NO_TICKET);
 
 	/*
 	 * No certificate.  Use SSL_OP_ALLOW_NO_DHE_KEX for psk_ke mode
@@ -1125,6 +1131,8 @@ static int try_bio_pair_handshake(void)
 
 		if (client_ret == 1 && server_ret == 1) {
 			result = 1;
+			if (psk_selected)
+				*psk_selected = SSL_session_reused(client_ssl);
 			break;
 		}
 
@@ -1148,6 +1156,38 @@ out:
 	BIO_free(s_to_c);
 	BIO_free(c_to_s);
 	return result;
+}
+
+/*
+ * test_tls_external_psk_selection - confirm OpenSSL marks a negotiated
+ * external PSK as session reuse, even when tickets are disabled
+ *
+ * Returns: None.
+ */
+static void test_tls_external_psk_selection(void)
+{
+	unsigned char key[32] = { 1 };
+	struct autls_acl_entry entry = {
+		.identity = "host-a",
+		.identity_len = 6,
+		.enabled = 1,
+		.psk_key = key,
+		.psk_key_len = sizeof(key),
+	};
+	struct autls_acl_table table = { .entries = &entry };
+	int ok, psk_selected = 0;
+
+	bio_test_acl = &table;
+	bio_test_client_identity = "host-a";
+	bio_test_client_key = key;
+	bio_test_client_key_len = sizeof(key);
+	ok = try_bio_pair_handshake(&psk_selected);
+	assert(ok == 1);
+	assert(psk_selected == 1);
+	bio_test_acl = NULL;
+	bio_test_client_identity = NULL;
+	bio_test_client_key = NULL;
+	bio_test_client_key_len = 0;
 }
 
 static void test_tls_binder_cross_identity(void)
@@ -1196,7 +1236,7 @@ static void test_tls_binder_cross_identity(void)
 	bio_test_client_identity = "host-a";
 	bio_test_client_key = entry_a->psk_key;
 	bio_test_client_key_len = entry_a->psk_key_len;
-	ok = try_bio_pair_handshake();
+	ok = try_bio_pair_handshake(NULL);
 	assert(ok == 1);
 	printf("    1. correct identity+key: PASS (authenticated)\n");
 
@@ -1206,7 +1246,7 @@ static void test_tls_binder_cross_identity(void)
 	bio_test_client_identity = "host-a";
 	bio_test_client_key = entry_b->psk_key;
 	bio_test_client_key_len = entry_b->psk_key_len;
-	ok = try_bio_pair_handshake();
+	ok = try_bio_pair_handshake(NULL);
 	assert(ok == 0);
 	printf("    2. cross-identity key: PASS (rejected)\n");
 
@@ -1216,7 +1256,7 @@ static void test_tls_binder_cross_identity(void)
 	bio_test_client_identity = "host-b";
 	bio_test_client_key = entry_b->psk_key;
 	bio_test_client_key_len = entry_b->psk_key_len;
-	ok = try_bio_pair_handshake();
+	ok = try_bio_pair_handshake(NULL);
 	assert(ok == 0);
 	printf("    3. disabled identity+own key: PASS (rejected)\n");
 
@@ -1224,7 +1264,7 @@ static void test_tls_binder_cross_identity(void)
 	bio_test_client_identity = "host-unknown";
 	bio_test_client_key = entry_a->psk_key;
 	bio_test_client_key_len = entry_a->psk_key_len;
-	ok = try_bio_pair_handshake();
+	ok = try_bio_pair_handshake(NULL);
 	assert(ok == 0);
 	printf("    4. unknown identity: PASS (rejected)\n");
 
@@ -1240,7 +1280,7 @@ static void test_tls_binder_cross_identity(void)
 		bio_test_client_identity = "host-a";
 		bio_test_client_key = gkey;
 		bio_test_client_key_len = gkey_len;
-		ok = try_bio_pair_handshake();
+		ok = try_bio_pair_handshake(NULL);
 		assert(ok == 0);
 		printf("    5. global key vs per-identity: "
 		       "PASS (rejected)\n");
@@ -1285,6 +1325,7 @@ int main(void)
 	test_autls_acl_check();
 	test_autls_authorize_psk_identity();
 	test_autls_acl_per_identity_keys();
+	test_tls_external_psk_selection();
 	test_tls_binder_cross_identity();
 	printf("All TLS helper tests passed.\n");
 	return 0;
