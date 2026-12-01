@@ -8,7 +8,7 @@
 - Count dropped records and missed plugin deliveries in auditd state reports
 - Preserve split binary records in the af_unix plugin
 - Make auditctl rule deletion fail when the rule list is incomplete
-- Apply aulast --bad and --tty filters to extracted records
+- Fix aulast --bad and --tty handling to output expected records
 - Fix audisp-remote spool recovery when saved depth differs from config
 - Fail dispatcher startup on queue or worker errors; stabilize reloads
 - Fix auditd listener startup, multiple sockets, and transient TCP reads
