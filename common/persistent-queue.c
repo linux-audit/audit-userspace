@@ -138,7 +138,12 @@ struct file_header
 } __attribute__((packed));
 
 /* Contains a '\0' byte to unambiguously mark the file as a binary file. */
-static const uint8_t fh_magic[14] = "\0audisp-remote";
+#if __has_attribute(nonstring)
+# define FH_MAGIC_NONSTRING __attribute__((nonstring))
+#else
+# define FH_MAGIC_NONSTRING
+#endif
+static const uint8_t fh_magic[14] FH_MAGIC_NONSTRING = "\0audisp-remote";
 #define FH_VERSION_0 0x00
 
 /* Return file position for ENTRY in Q */
