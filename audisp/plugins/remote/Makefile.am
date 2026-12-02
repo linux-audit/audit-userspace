@@ -63,13 +63,18 @@ test_queue_LDADD = ${top_builddir}/common/libpersistentqueue.la
 test_remote_config_SOURCES = test-remote-config.c
 
 if ENABLE_TLS
-check_PROGRAMS += test-tls-helpers
+check_PROGRAMS += test-tls-helpers test-tls-rejection
 test_tls_helpers_SOURCES = test-tls-helpers.c
 test_tls_helpers_CFLAGS = -I${top_srcdir} -I${top_srcdir}/autls $(OPENSSL_CFLAGS)
 test_tls_helpers_LDADD = ${top_builddir}/autls/libautls.la
+test_tls_rejection_SOURCES = test-tls-rejection.c remote-config.c
+test_tls_rejection_CFLAGS = $(audisp_remote_CFLAGS)
+test_tls_rejection_LDADD = $(audisp_remote_LDADD) -lpthread
 if HAVE_ASAN
 test_tls_helpers_CFLAGS += ${ASAN_FLAGS}
 test_tls_helpers_LDFLAGS = ${ASAN_FLAGS}
+test_tls_rejection_CFLAGS += ${ASAN_FLAGS}
+test_tls_rejection_LDFLAGS = ${ASAN_FLAGS}
 endif
 endif
 
