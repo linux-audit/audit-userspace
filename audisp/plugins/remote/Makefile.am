@@ -30,7 +30,7 @@ prog_conf = audisp-remote.conf
 plugin_confdir=$(prog_confdir)/plugins.d
 plugin_conf = au-remote.conf
 sbin_PROGRAMS = audisp-remote
-noinst_HEADERS = remote-config.h queue.h
+noinst_HEADERS = remote-config.h
 man_MANS = audisp-remote.8 audisp-remote.conf.5
 check_PROGRAMS = test-queue test-remote-config
 TESTS = $(check_PROGRAMS)
@@ -42,22 +42,23 @@ test_remote_config_CFLAGS += ${ASAN_FLAGS}
 test_remote_config_LDFLAGS = ${ASAN_FLAGS}
 endif
 
-audisp_remote_DEPENDENCIES = ${top_builddir}/lib/libaudit.la ${top_builddir}/common/libaucommon.la ${top_builddir}/auplugin/libauplugin.la
+audisp_remote_DEPENDENCIES = ${top_builddir}/lib/libaudit.la ${top_builddir}/common/libaucommon.la ${top_builddir}/common/libpersistentqueue.la ${top_builddir}/auplugin/libauplugin.la
 if ENABLE_TLS
 audisp_remote_DEPENDENCIES += ${top_builddir}/autls/libautls.la
 endif
-audisp_remote_SOURCES = audisp-remote.c remote-config.c queue.c
+audisp_remote_SOURCES = audisp-remote.c remote-config.c
 audisp_remote_CFLAGS = -fPIE -DPIE -g -D_REENTRANT -D_GNU_SOURCE -Wundef ${WFLAGS}
 if ENABLE_TLS
 audisp_remote_CFLAGS += -I${top_srcdir}/autls $(OPENSSL_CFLAGS)
 endif
 audisp_remote_LDFLAGS = -pie -Wl,-z,relro -Wl,-z,now
-audisp_remote_LDADD = $(CAPNG_LDADD) $(gss_libs) ${top_builddir}/lib/libaudit.la ${top_builddir}/common/libaucommon.la ${top_builddir}/auplugin/libauplugin.la
+audisp_remote_LDADD = $(CAPNG_LDADD) $(gss_libs) ${top_builddir}/lib/libaudit.la ${top_builddir}/common/libaucommon.la ${top_builddir}/common/libpersistentqueue.la ${top_builddir}/auplugin/libauplugin.la
 if ENABLE_TLS
 audisp_remote_LDADD += ${top_builddir}/autls/libautls.la
 endif
 
-test_queue_SOURCES = queue.c test-queue.c
+test_queue_SOURCES = test-queue.c
+test_queue_LDADD = ${top_builddir}/common/libpersistentqueue.la
 
 test_remote_config_SOURCES = test-remote-config.c
 

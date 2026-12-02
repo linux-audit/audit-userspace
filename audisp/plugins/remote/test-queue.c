@@ -29,7 +29,7 @@
 #include <string.h>
 #include <sys/wait.h>
 #include <unistd.h>
-#include "queue.h"
+#include "persistent-queue.h"
 
 #define NUM_ENTRIES 7
 /* 3*4096, larger than MAX_AUDIT_MESSAGE_LENGTH.  The same value is used in the

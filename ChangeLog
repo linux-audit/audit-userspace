@@ -17,6 +17,7 @@
 - Reject TLS peers that do not select the configured PSK
 - Fix auparse path normalization and incremental feed performance
 - Reject invalid IDS reloads and avoid repeated session reactions
+- Migrate old libauplugin queues - retain corrupt originals separately
 
 4.2.1
 - Truncate overlong comm values instead of rejecting them

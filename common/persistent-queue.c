@@ -1,4 +1,4 @@
-/* queue.c - a string queue implementation
+/* persistent-queue.c - a string queue implementation
  * Copyright 2009, 2011 Red Hat Inc., Durham, North Carolina.
  * All Rights Reserved.
  *
@@ -33,7 +33,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <syslog.h>
-#include "queue.h"
+#include "persistent-queue.h"
 
 struct queue
 {
@@ -424,10 +424,11 @@ int q_peek(struct queue *q, char *buf, size_t size)
 		data = q->buffer;
 		end = memchr(q->buffer, '\0', q->entry_size);
 		if (end == NULL) {
-			syslog(LOG_WARNING, "queue entry missing terminator");
-			if (q_drop_head(q) != 0)
-				return -1;
-			return q_peek(q, buf, size); // Return next one
+			/* Do not discard a corrupt entry during recovery. Its owner
+			 * must decide how to handle the damaged queue file. */
+			syslog(LOG_ERR, "queue entry missing terminator");
+			errno = EIO;
+			return -1;
 		}
 		data_size = (end - data) + 1;
 
@@ -489,6 +490,12 @@ size_t q_queue_length(const struct queue *q)
 	return q->queue_length;
 }
 
+/* Return the capacity saved in the queue file. */
+size_t q_queue_capacity(const struct queue *q)
+{
+	return q->num_entries;
+}
+
 struct queue *q_open(int q_flags, const char *path, size_t num_entries,
 		     size_t entry_size)
 {
@@ -499,6 +506,11 @@ struct queue *q_open(int q_flags, const char *path, size_t num_entries,
 
 	q = q_open_no_resize(q_flags, path, num_entries, entry_size);
 	if (q == NULL || q->num_entries == num_entries)
+		return q;
+	/* A migrated text queue may contain more records than the configured
+	 * depth. Keep its saved capacity until the backlog has drained. */
+	if (q->num_entries > num_entries && (q->flags & Q_KEEP_LARGER) &&
+	    (q->queue_length > num_entries || !(q->flags & Q_RESIZE)))
 		return q;
 
 	if ((q->flags & Q_RESIZE) == 0) {

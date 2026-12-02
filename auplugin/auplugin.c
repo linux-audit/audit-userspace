@@ -35,6 +35,7 @@ AUDIT_HIDDEN_START
 #include "queue.h"
 AUDIT_HIDDEN_END
 #include "auplugin.h"
+#include "pqueue.h"
 
 /*
  * The library maintains global state for its queue and worker threads.
@@ -57,6 +58,8 @@ static daemon_conf_t q_config;
 static unsigned int timer_interval;
 static auplugin_timer_callback_ptr timer_cb;
 static auplugin_stats_callback_ptr stats_cb;
+static ATOMIC_INT file_queue;
+static int file_queue_full_warned;
 
 /* Local function prototypes */
 static void *outbound_thread_loop(void *arg);
@@ -81,7 +84,20 @@ int auplugin_init(int inbound_fd, unsigned queue_size, int q_flags,
 		return -1;
 	}
 
-	return init_queue_extended(queue_size, q_flags, path);
+	if (q_flags & AUPLUGIN_Q_IN_FILE) {
+		if (pqueue_init(queue_size, q_flags, path) != 0) {
+			syslog(LOG_ERR, "Cannot open persistent plugin queue %s: %m; "
+			       "check format and depth in auplugin(3); file retained",
+			       path ? path : "(null)");
+			return -1;
+		}
+		file_queue_full_warned = 0;
+		file_queue = 1;
+		if (AUDIT_ATOMIC_LOAD(stop))
+			pqueue_stop();
+		return 0;
+	}
+	return init_queue(queue_size);
 }
 
 /*
@@ -90,6 +106,8 @@ int auplugin_init(int inbound_fd, unsigned queue_size, int q_flags,
 void auplugin_stop(void)
 {
 	AUDIT_ATOMIC_STORE(stop, 1);
+	if (file_queue)
+		pqueue_stop();
 }
 
 /*
@@ -104,7 +122,7 @@ static void common_inbound(void)
 {
 	fd_set read_mask;
 
-	do {
+	while (!AUDIT_ATOMIC_LOAD(stop)) {
 		int ret_val;
 		FD_ZERO(&read_mask);
 		FD_SET(fd, &read_mask);
@@ -118,7 +136,7 @@ static void common_inbound(void)
 		// If a real error (shouldn't happen) log it and exit
 		if (ret_val < 0 && errno != EINTR) {
 			syslog(LOG_ERR, "select error: %m");
-			AUDIT_ATOMIC_STORE(stop, 1);
+			auplugin_stop();
 		}
 
 		// Inbound is readable
@@ -129,29 +147,45 @@ static void common_inbound(void)
 				    MAX_AUDIT_EVENT_FRAME_SIZE + 1, fd)) > 0) {
 				size_t copy_len;
 
-				// Got one - enqueue it
-				event_t *e = (event_t *)calloc(1,
-					 sizeof(event_t));
-				if (e) {
-					copy_len = (size_t)len;
-					if (copy_len >= MAX_AUDIT_MESSAGE_LENGTH)
-						copy_len = MAX_AUDIT_MESSAGE_LENGTH - 1;
-					memcpy(e->data, rx_buf, copy_len);
-					e->data[copy_len] = 0;
-					e->hdr.size = copy_len;
-					e->hdr.ver = AUDISP_PROTOCOL_VER2;
-					enqueue(e, &q_config);
+				copy_len = (size_t)len;
+				if (copy_len >= MAX_AUDIT_MESSAGE_LENGTH)
+					copy_len = MAX_AUDIT_MESSAGE_LENGTH - 1;
+				if (file_queue) {
+					int rc;
+
+					rx_buf[copy_len] = 0;
+					rc = pqueue_append(rx_buf);
+					if (rc < 0) {
+						syslog(LOG_ERR,
+						       "Persistent plugin queue append failed: %m");
+						auplugin_stop();
+					} else if (rc > 0 && !file_queue_full_warned) {
+						syslog(LOG_WARNING,
+						       "Persistent plugin queue full; events dropped");
+						file_queue_full_warned = 1;
+					}
+				} else {
+					// Got one - enqueue it
+					event_t *e = calloc(1, sizeof(*e));
+					if (e) {
+						memcpy(e->data, rx_buf, copy_len);
+						e->data[copy_len] = 0;
+						e->hdr.size = copy_len;
+						e->hdr.ver = AUDISP_PROTOCOL_VER2;
+						enqueue(e, &q_config);
+					}
 				}
 			} else if (len < 0) {
-				AUDIT_ATOMIC_STORE(stop, 1);
 				syslog(LOG_ERR, "auplugin_fgets failed: %m");
+				auplugin_stop();
 			} else if (auplugin_fgets_eof()) {
-				AUDIT_ATOMIC_STORE(stop, 1);
 				syslog(LOG_INFO, "Stopping on end of file");
+				auplugin_stop();
 			}
-		    } while (auplugin_fgets_more(MAX_AUDIT_EVENT_FRAME_SIZE));
+		    } while (!AUDIT_ATOMIC_LOAD(stop) &&
+			      auplugin_fgets_more(MAX_AUDIT_EVENT_FRAME_SIZE));
 		}
-	} while (!AUDIT_ATOMIC_LOAD(stop));
+	}
 }
 
 /*
@@ -172,12 +206,26 @@ void auplugin_event_loop(auplugin_callback_ptr callback)
 			    outbound_thread_loop, callback);
 	if (rc) {
 		syslog(LOG_ERR, "pthread_create failed: %m");
-		destroy_queue();
+		if (file_queue) {
+			file_queue = 0;
+			pqueue_close();
+		} else
+			destroy_queue();
 		return;
 	}
-	pthread_detach(outbound_thread);
+	if (!file_queue)
+		pthread_detach(outbound_thread);
 
 	common_inbound();
+	if (file_queue) {
+		rc = pthread_join(outbound_thread, NULL);
+		if (rc) {
+			syslog(LOG_ERR, "pthread_join failed: %d", rc);
+			return;
+		}
+		file_queue = 0;
+		pqueue_close();
+	}
 }
 
 /*
@@ -195,6 +243,16 @@ int auplugin_event_feed(auparse_callback_ptr callback, unsigned int t_interval,
 			auplugin_timer_callback_ptr t_cb)
 {
 	int rc;
+	/* auparse may keep an incomplete event after accepting its record.
+	 * A file queue cannot acknowledge that record until the event callback
+	 * runs, so reject this combination instead of losing it on a crash. */
+	if (file_queue) {
+		syslog(LOG_ERR, "File-backed auplugin_event_feed is unsupported");
+		file_queue = 0;
+		pqueue_close();
+		errno = ENOTSUP;
+		return -1;
+	}
 	if (callback == NULL)
 		return -1;
 
@@ -225,7 +283,6 @@ int auplugin_event_feed(auparse_callback_ptr callback, unsigned int t_interval,
 		syslog(LOG_ERR, "pthread_join failed: %d", rc);
 		return -1;
 	}
-
 	return 0;
 }
 
@@ -244,6 +301,28 @@ static void common_outbound_thread_init(void)
         pthread_sigmask(SIG_SETMASK, &sigs, NULL);
 }
 
+/* Return the next record from the selected queue. A file-backed record
+ * stays on disk until the caller explicitly acknowledges it. */
+static event_t *next_event(void)
+{
+	event_t *e;
+	int len;
+
+	if (!file_queue)
+		return dequeue();
+	e = calloc(1, sizeof(*e));
+	if (e == NULL)
+		return NULL;
+	len = pqueue_peek(e->data, sizeof(e->data));
+	if (len <= 0) {
+		free(e);
+		return NULL;
+	}
+	e->hdr.ver = AUDISP_PROTOCOL_VER2;
+	e->hdr.size = len - 1;
+	return e;
+}
+
 /*
  * outbound thread - dequeue data to a callback function that takes a string
  */
@@ -256,10 +335,16 @@ static void *outbound_thread_loop(void *arg)
 	while (AUDIT_ATOMIC_LOAD(stop) == 0) {
 		/* This is where we block until we have an event */
 		// If we are blocked here, how do we age events? nudge queue?
-		event_t *e = dequeue();
+		event_t *e = next_event();
 		if (e == NULL) {
 			if (AUDIT_ATOMIC_LOAD(stop))
 				break;
+			if (file_queue) {
+				syslog(LOG_ERR,
+				       "Persistent plugin queue read failed: %m");
+				auplugin_stop();
+				break;
+			}
 			continue;
 		}
 		if (e->hdr.ver != AUDISP_PROTOCOL_VER2) {
@@ -268,11 +353,17 @@ static void *outbound_thread_loop(void *arg)
 			continue;
 		}
 		callback(e->data);
+		if (file_queue && pqueue_drop() != 0) {
+			syslog(LOG_ERR,
+			       "Persistent plugin queue acknowledgement failed: %m");
+			auplugin_stop();
+		}
 		free(e);
 	}
 
 	// This side destroys the queue since it knows when it's done
-	destroy_queue();
+	if (!file_queue)
+		destroy_queue();
 
 	return NULL;
 }
@@ -334,22 +425,26 @@ void auplugin_register_stats_callback(auplugin_stats_callback_ptr cb)
 void auplugin_report_stats(void)
 {
 	if (stats_cb) {
-		stats_cb(queue_current_depth(), queue_max_depth(),
-			 queue_overflowed_p());
+		if (file_queue)
+			stats_cb(pqueue_depth(), pqueue_max_depth(),
+				 pqueue_overflowed());
+		else
+			stats_cb(queue_current_depth(), queue_max_depth(),
+				 queue_overflowed_p());
 	}
 }
 
 unsigned int auplugin_queue_depth(void)
 {
-	return queue_current_depth();
+	return file_queue ? pqueue_depth() : queue_current_depth();
 }
 
 unsigned int auplugin_queue_max_depth(void)
 {
-	return queue_max_depth();
+	return file_queue ? pqueue_max_depth() : queue_max_depth();
 }
 
 int auplugin_queue_overflow(void)
 {
-	return queue_overflowed_p();
+	return file_queue ? pqueue_overflowed() : queue_overflowed_p();
 }

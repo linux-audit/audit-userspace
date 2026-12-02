@@ -308,62 +308,6 @@ out_lines:
 	return rc;
 }
 
-static int persist_test(const char *logfile)
-{
-	char tmp[] = "/tmp/audisp_qXXXXXX";
-	struct disp_conf conf;
-	FILE *f = fopen(logfile, "r");
-	char buf[MAX_AUDIT_MESSAGE_LENGTH];
-	struct stat st;
-	int fd, rc = 1;
-
-	if (!f) {
-		fprintf(stderr, "persist_test: cannot open %s\n", logfile);
-		return rc;
-	}
-	memset(&conf, 0, sizeof(conf));
-	conf.overflow_action = O_IGNORE;
-
-	fd = mkstemp(tmp);
-	if (fd < 0) {
-		fprintf(stderr, "persist_test: mkstemp failed\n");
-		goto out_f;
-	}
-	close(fd);
-
-	if (init_queue_extended(8, Q_IN_FILE | Q_CREAT | Q_SYNC, tmp)) {
-		fprintf(stderr, "persist_test: init_queue_extended failed\n");
-		goto out_unlink;
-	}
-
-	if (!fgets(buf, sizeof(buf), f)) {
-		fprintf(stderr, "persist_test: empty logfile\n");
-		goto out_q;
-	}
-	size_t len = strlen(buf);
-	if (len && buf[len-1] == '\n')
-		buf[len-1] = '\0';
-	event_t *e = make_event(buf);
-	if (!e || enqueue(e, &conf)) {
-		fprintf(stderr, "persist_test: enqueue failed\n");
-		goto out_q;
-	}
-	destroy_queue();
-
-	if (stat(tmp, &st) || st.st_size != (off_t)strlen(buf)) {
-		fprintf(stderr, "persist_test: file not persisted\n");
-		goto out_unlink;
-	}
-	rc = 0;
-out_q:
-	;
-out_unlink:
-	unlink(tmp);
-out_f:
-	fclose(f);
-	return rc;
-}
-
 static int resize_wrap_test(void)
 {
 	struct disp_conf conf;
@@ -660,8 +604,6 @@ int main(void)
 	if (invalid_depth_test())
 		return 1;
 	if (resize_wrap_test())
-		return 1;
-	if (persist_test(path))
 		return 1;
 	if (resize_handshake_test())
 		return 1;

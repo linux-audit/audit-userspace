@@ -32,7 +32,38 @@ includes
 .I path
 specifies the backing file. Any events already present in the file are queued
 on startup so plugins resume processing previously unhandled records.
-The library maintains global state for its queue and worker threads. Only one plugin instance is supported, so callers must not invoke auplugin_init() concurrently from multiple threads. The function returns 0 on success or \-1 if initialization fails.
+The file uses the bounded, binary queue format shared with
+.BR audisp-remote (8).
+The queue retains each record until its record callback returns. A crash at
+that boundary may replay a record, so callbacks should tolerate duplicates.
+The
+.B AUPLUGIN_Q_SYNC
+flag requests a data sync after each queue update. A full queue drops new
+records and reports overflow through the queue metrics. A record in its
+callback still occupies one queue slot.
+.PP
+Older versions of libauplugin wrote an append-only text file without a
+record completion position. Before accepting new input, libauplugin converts
+such a file to the binary format and queues every record it can frame.
+Previously handled records may therefore be delivered again. The original
+file is retained under the same name with a
+.B .legacy
+suffix. If a line is too long or contains a NUL byte, the library logs the
+corruption, omits that line, retains the original file under a
+.B .corrupt
+suffix, and starts the binary queue with every other recoverable record.
+Existing backup names receive a numeric suffix instead of being overwritten.
+An I/O or storage failure during conversion still stops initialization. The
+converted queue may temporarily have more slots than
+.I queue_size
+to hold both the old backlog and new arrivals. Do not point libauplugin and
+audisp-remote at the same file at the same time.
+.PP
+The library maintains global state for its queue and worker threads. Only one
+plugin instance is supported, so callers must not invoke
+.B auplugin_init
+concurrently from multiple threads. The function returns 0 on success or
+\-1 if initialization fails.
 .PP
 .B auplugin_stop
 signals the framework to terminate. It is normally called from a
@@ -53,6 +84,12 @@ except that queued events are fed to libauparse. The provided
 must match the
 .B auparse_callback_ptr
 type. The
+.B auplugin_event_feed
+function returns \-1 with
+.B ENOTSUP
+if the queue is file-backed. libauparse may hold incomplete events after it
+accepts their records, so record-level acknowledgement cannot preserve them
+across a crash. The queue file is left intact. The
 .I timer_interval
 argument specifies how many seconds the worker thread will wait for new
 records. A value of 0 disables the timer logic. When the interval elapses,

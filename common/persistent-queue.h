@@ -1,4 +1,4 @@
-/* queue.h -- a queue abstraction
+/* persistent-queue.h -- a queue abstraction
  * Copyright 2009, 2011 Red Hat Inc.
  * All Rights Reserved.
  *
@@ -21,12 +21,13 @@
  *      Miloslav Trmač <mitr@redhat.com>
  */
 
-#ifndef QUEUE_HEADER
-#define QUEUE_HEADER
+#ifndef PERSISTENT_QUEUE_HEADER
+#define PERSISTENT_QUEUE_HEADER
 
 #include <sys/types.h>
 #include "common.h"   // attribute decls
 
+AUDIT_HIDDEN_START
 struct queue;
 
 enum {
@@ -38,6 +39,7 @@ enum {
 	Q_EXCL = 1 << 3,	// With Q_CREAT, don't open an existing queue
 	Q_SYNC = 1 << 4,	// fdatasync() after each operation
 	Q_RESIZE = 1 << 5,	// resize the queue if needed
+	Q_KEEP_LARGER = 1 << 6, // retain a saved queue above requested depth
 };
 
 /* MAX_AUDIT_MESSAGE_LENGTH, aligned to 4 KiB so that an average q_append() only
@@ -48,8 +50,10 @@ enum {
 void q_close(struct queue *q);
 
 /* Open a queue using Q_FLAGS and return it. If Q_IN_FILE: use PATH for the
- * file, NUM_ENTRIES must be the same for all users of the file unless Q_RESIZE
- * is set. ENTRY_SIZE is the maximum length of a stored string, including the
+ * file, NUM_ENTRIES must match its depth unless Q_RESIZE or Q_KEEP_LARGER is
+ * set. Q_KEEP_LARGER retains a larger capacity while its backlog exceeds
+ * NUM_ENTRIES, or whenever Q_RESIZE is unset. ENTRY_SIZE is the maximum
+ * length of a stored string, including the
  * trailing NUL. If Q_IN_FILE, it must be the same for all users of the file.
  * On error, return NULL and set errno. */
 struct queue *q_open(int q_flags, const char *path, size_t num_entries,
@@ -69,6 +73,10 @@ int q_drop_head(struct queue *q);
 
 /* Return the number of entries in Q. */
 size_t q_queue_length(const struct queue *q); 
+
+/* Return the number of slots in Q, which can exceed the requested depth. */
+size_t q_queue_capacity(const struct queue *q);
+AUDIT_HIDDEN_END
 
 #endif
 

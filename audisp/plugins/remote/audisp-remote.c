@@ -62,7 +62,7 @@
 #include "private.h"
 #include "remote-config.h"
 #include "common.h"
-#include "queue.h"
+#include "persistent-queue.h"
 
 #define CONFIG_FILE "/etc/audit/audisp-remote.conf"
 #define BUF_SIZE 32

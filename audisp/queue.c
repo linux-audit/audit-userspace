@@ -27,8 +27,6 @@
 #include <semaphore.h>
 #include <errno.h>
 #include <syslog.h>
-#include <string.h>
-#include <fcntl.h>
 #include <sched.h>
 #include "queue.h"
 #include "common.h"
@@ -70,10 +68,9 @@
  *
  * The spin in increase_queue_depth() is bounded. enqueue_in_progress only spans
  * the tiny critical section that stores an event pointer, advances q_next,
- * updates accounting, optionally mirrors the event to the persistence file, and
- * posts the semaphore. It does not include any allocation or retry loop, so in
- * practice the dispatcher spins for at most a few instructions or a brief
- * sched_yield().
+ * updates accounting, and posts the semaphore. It does not include any
+ * allocation or retry loop, so the dispatcher spins for at most a few
+ * instructions or a brief sched_yield().
  *
  * The old queue_lock mutex was removed because it never serialized the real
  * producer/resizer race. There is only one resizer, since the dispatcher thread
@@ -107,8 +104,6 @@ static unsigned long plugin_events_dropped;
 #endif
 static ATOMIC_UNSIGNED queue_initialized;
 static int queue_full_warning = 0;
-static int persist_fd = -1;
-static int persist_sync = 0;
 #define QUEUE_FULL_LIMIT 5
 
 void reset_suspended(void)
@@ -169,62 +164,10 @@ void increment_plugin_dropped(void)
 #endif
 }
 
-static int queue_load_file(int fd)
+/* Initialize the in-memory dispatcher queue with SIZE slots. Return 0 on
+ * success or -1 with errno set on failure. */
+int init_queue(unsigned int size)
 {
-	FILE *f;
-	int dup_fd;
-	char buf[MAX_AUDIT_MESSAGE_LENGTH];
-	unsigned int count = 0;
-
-	if (fd < 0)
-		return -1;
-
-	if (AUDIT_ATOMIC_LOAD(q_depth) == 0) {
-		syslog(LOG_ERR, "Queue depth is zero, cannot restore queue");
-		return -1;
-	}
-	dup_fd = dup(fd);
-	if (dup_fd < 0)
-		return -1;
-	f = fdopen(dup_fd, "r");
-	if (f == NULL) {
-		close(dup_fd);
-		return -1;
-	}
-
-	while (count < AUDIT_ATOMIC_LOAD(q_depth) &&
-	       fgets(buf, sizeof(buf), f)) {
-		event_t *e = calloc(1, sizeof(*e));
-		if (e == NULL)
-			break;
-		strncpy(e->data, buf, MAX_AUDIT_MESSAGE_LENGTH);
-		e->data[MAX_AUDIT_MESSAGE_LENGTH-1] = '\0';
-		e->hdr.size = strlen(e->data);
-		e->hdr.ver = AUDISP_PROTOCOL_VER2;
-		q[count] = e;
-		sem_post(&queue_nonempty);
-		count++;
-	}
-
-	#ifdef HAVE_ATOMIC
-	atomic_store_explicit(&q_next,
-		count % AUDIT_ATOMIC_LOAD(q_depth), memory_order_relaxed);
-	atomic_store_explicit(&q_last, 0, memory_order_relaxed);
-	#else
-	q_next = count % AUDIT_ATOMIC_LOAD(q_depth);
-	q_last = 0;
-	#endif
-	AUDIT_ATOMIC_STORE(currently_used, count);
-	AUDIT_ATOMIC_STORE(max_used, count);
-
-	fclose(f);
-	return 0;
-}
-
-int init_queue_extended(unsigned int size, int flags, const char *path)
-{
-	int new_queue = 0;
-
 	if (size == 0) {
 		errno = EINVAL;
 		return -1;
@@ -259,36 +202,9 @@ int init_queue_extended(unsigned int size, int flags, const char *path)
 		q = new_q;
 		AUDIT_ATOMIC_STORE(q_depth, size);
 		AUDIT_ATOMIC_STORE(queue_initialized, 1);
-		new_queue = 1;
 		reset_suspended();
 	}
-	if (flags & Q_IN_FILE) {
-		int oflag = O_RDWR | O_APPEND;
-		if (flags & Q_CREAT)
-			oflag |= O_CREAT;
-		if (flags & Q_EXCL)
-			oflag |= O_EXCL;
-		persist_fd = open(path, oflag, 0600);
-		if (persist_fd < 0) {
-			if (new_queue)
-				destroy_queue();
-			return -1;
-		}
-		persist_sync = (flags & Q_SYNC) ? 1 : 0;
-		if (queue_load_file(persist_fd) != 0) {
-			close(persist_fd);
-			persist_fd = -1;
-			if (new_queue)
-				destroy_queue();
-			return -1;
-		}
-	}
 	return 0;
-}
-
-int init_queue(unsigned int size)
-{
-	return init_queue_extended(size, Q_IN_MEMORY, NULL);
 }
 
 static int do_overflow_action(struct disp_conf *config)
@@ -426,15 +342,6 @@ retry:
 		q_next = (n+1) % AUDIT_ATOMIC_LOAD(q_depth);
 #endif
 		increase_used_count();
-		if (persist_fd >= 0) {
-			if (write(persist_fd, e->data, e->hdr.size) < 0) {
-				/* Log error but continue - persistence is not critical */
-				syslog(LOG_WARNING,
-					"Failed to write event to persistent queue");
-			}
-			if (persist_sync)
-				fdatasync(persist_fd);
-		}
 		sem_post(&queue_nonempty);
 #ifdef HAVE_ATOMIC
 		/*
@@ -679,18 +586,6 @@ void destroy_queue(void)
 	free(q);
 	q = NULL;
 	sem_destroy(&queue_nonempty);
-	if (persist_fd >= 0) {
-		if (AUDIT_ATOMIC_LOAD(currently_used) == 0) {
-			if (ftruncate(persist_fd, 0) < 0) {
-				/* Log error but continue - cleanup is not critical */
-				syslog(LOG_WARNING,
-					"Failed to truncate persistent queue file");
-			}
-		}
-		close(persist_fd);
-		persist_fd = -1;
-	}
-	persist_sync = 0;
 #ifdef HAVE_ATOMIC
 	/*
 	* Queue teardown is single threaded and no longer interacts with the
