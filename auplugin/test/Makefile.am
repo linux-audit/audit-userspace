@@ -20,7 +20,7 @@
 # Authors:
 #   Steve Grubb <sgrubb@redhat.com>
 
-AM_CPPFLAGS = -I${top_srcdir}/auplugin -I${top_srcdir}/lib \
+AM_CPPFLAGS = -I${top_srcdir} -I${top_srcdir}/auplugin -I${top_srcdir}/lib \
 	-I${top_srcdir}/auparse -I${top_srcdir}/common
 AM_CFLAGS = -D_GNU_SOURCE -Wno-pointer-sign ${WFLAGS}
 AM_LDFLAGS =
