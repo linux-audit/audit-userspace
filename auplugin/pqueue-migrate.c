@@ -73,8 +73,9 @@ static char *link_backup(const char *path, const struct stat *original,
 			    saved.st_dev == original->st_dev &&
 			    saved.st_ino == original->st_ino)
 				return backup;
-			saved_errno = EAGAIN;
-			unlink(backup);
+			/* Never report success for an unverified source inode. */
+			if (unlink(backup) == 0)
+				errno = EAGAIN;
 			break;
 		}
 		if (errno != EEXIST || lstat(backup, &saved) != 0)
