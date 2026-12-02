@@ -25,6 +25,7 @@
 
 #include <stdio.h>
 #include <time.h>
+#include "common.h"
 #include "dso.h"
 #include "libdisp.h"
 #include "audispd-config.h"
@@ -36,6 +37,12 @@ int enqueue(event_t *e, struct disp_conf *config);
 event_t *dequeue(void);
 event_t *dequeue_timed(const struct timespec *timeout);
 void nudge_queue(void);
+/* Shared queue state; keep it out of libauplugin's public ABI. */
+#ifdef HAVE_ATOMIC
+extern ATOMIC_INT disp_hup;
+#else
+extern volatile ATOMIC_INT disp_hup;
+#endif
 void increase_queue_depth(unsigned int size);
 void write_queue_state(FILE *f);
 void resume_queue(void);

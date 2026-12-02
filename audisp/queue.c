@@ -88,10 +88,8 @@ static sem_t queue_nonempty;
  */
 #ifdef HAVE_ATOMIC
 static atomic_uint q_next, q_last;
-extern ATOMIC_INT disp_hup;
 #else
 static unsigned int q_next, q_last; /* Fallback when atomics are absent */
-extern volatile ATOMIC_INT disp_hup;
 #endif
 static ATOMIC_UNSIGNED q_depth, overflowed;
 static ATOMIC_UNSIGNED processing_suspended;
