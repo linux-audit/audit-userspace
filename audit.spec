@@ -1,6 +1,6 @@
 Summary: User space tools for kernel auditing
 Name: audit
-Version: 4.2.2
+Version: 4.2.3
 Release: 1%{dist}
 License: GPL-2.0-or-later AND LGPL-2.0-or-later
 Group: System Environment/Daemons
@@ -293,6 +293,6 @@ fi
 %attr(750,root,root) %{_sbindir}/audispd-zos-remote
 
 %changelog
-Thu Dec 03 2026 Steve Grubb <sgrubb@redhat.com> 4.2.2-1
+Thu Dec 03 2026 Steve Grubb <sgrubb@redhat.com> 4.2.3-1
 - New upstream release
 

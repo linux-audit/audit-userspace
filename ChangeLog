@@ -1,3 +1,5 @@
+4.2.3
+
 4.2.2
 - Add Landlock audit types
 - init.d: Install tmpfiles config file under more relaxed perms
