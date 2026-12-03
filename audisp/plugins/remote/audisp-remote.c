@@ -325,6 +325,11 @@ static void safe_exec(const char *exe, const char *message)
 	argv[0] = (char *)exe;
 	argv[1] = (char *)message;
 	argv[2] = NULL;
+	/* An ignored SIGPIPE survives exec; restore normal script behavior. */
+	sa.sa_flags = 0;
+	sa.sa_handler = SIG_DFL;
+	sigemptyset(&sa.sa_mask);
+	sigaction(SIGPIPE, &sa, NULL);
 	execve(exe, argv, NULL);
 	syslog(LOG_ALERT, "audisp-remote failed to exec %s", exe);
 	_exit(EXIT_FAILURE); // Avoid running the atexit handlers.
@@ -568,6 +573,10 @@ int main(int argc, char *argv[])
 	sa.sa_flags = SA_SIGINFO;
 	sa.sa_sigaction = term_handler;
 	sigaction(SIGTERM, &sa, NULL);
+	/* A disconnected collector must yield EPIPE to the error paths. */
+	sa.sa_flags = 0;
+	sa.sa_handler = SIG_IGN;
+	sigaction(SIGPIPE, &sa, NULL);
 	if (load_config(&config, CONFIG_FILE))
 		return 6;
 
