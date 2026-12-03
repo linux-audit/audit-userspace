@@ -293,6 +293,6 @@ fi
 %attr(750,root,root) %{_sbindir}/audispd-zos-remote
 
 %changelog
-Wed Jul 29 2026 Steve Grubb <sgrubb@redhat.com> 4.2.2-1
+Thu Dec 03 2026 Steve Grubb <sgrubb@redhat.com> 4.2.2-1
 - New upstream release
 
