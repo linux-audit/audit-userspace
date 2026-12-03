@@ -238,6 +238,51 @@ static int test_root_group_preserves_directory(const char *root, int root_fd,
 }
 
 /*
+ * test_search_only_ancestor - traverse a parent without directory read access
+ * @root: disposable test-root pathname
+ * @root_fd: descriptor treated as the test resolution root
+ * @policy: ownership policy for the test
+ *
+ * Returns: None. The test aborts on failure.
+ */
+static void test_search_only_ancestor(const char *root, int root_fd,
+		const struct auditd_log_policy *policy)
+{
+	struct auditd_log_policy root_policy = *policy;
+	struct auditd_log_path log_path;
+	char ancestor[PATH_MAX], directory[PATH_MAX];
+	uid_t uid = geteuid();
+
+	root_policy.group = 0;
+	root_policy.num_logs = 1;
+	make_path(ancestor, sizeof(ancestor), root, "search-only");
+	make_directory(ancestor, 0700);
+	make_path(directory, sizeof(directory), root, "search-only/log-dir");
+	make_directory(directory, 0755);
+	assert(chmod(ancestor, 0111) == 0);
+	if (uid == 0) {
+		/* Root-run CI must not bypass the missing read permission. */
+		assert(chmod(root, 0711) == 0);
+		assert(seteuid(65534) == 0);
+	}
+	errno = 0;
+	assert(openat(root_fd, "search-only",
+		O_RDONLY|O_DIRECTORY|O_CLOEXEC) == -1);
+	assert(errno == EACCES);
+	assert(auditd_log_path_openat(&log_path, root_fd,
+		"/search-only/log-dir/audit.log", &root_policy) == 0);
+	assert(auditd_log_repair_permissions(&log_path, &root_policy) == 0);
+	auditd_log_path_close(&log_path);
+	if (uid == 0) {
+		assert(seteuid(0) == 0);
+		assert(chmod(root, 0700) == 0);
+	}
+	assert(chmod(ancestor, 0700) == 0);
+	assert(rmdir(directory) == 0);
+	assert(rmdir(ancestor) == 0);
+}
+
+/*
  * cleanup_tree - remove every disposable test fixture
  * @root: disposable test-root pathname
  *
@@ -296,6 +341,7 @@ int main(void)
 	root_fd = open(root, O_RDONLY|O_DIRECTORY|O_CLOEXEC);
 	assert(root_fd >= 0);
 	setup_tree(root);
+	test_search_only_ancestor(root, root_fd, &policy);
 	test_untrusted_components_are_rejected(root, root_fd, &policy);
 	root_group_preserved = test_root_group_preserves_directory(root,
 		root_fd, &policy);

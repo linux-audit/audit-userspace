@@ -53,15 +53,16 @@ static int validate_directory(int dir_fd,
  * @name: component name to open
  * @policy: ownership policy for the audit log hierarchy
  *
- * Returns an owned directory descriptor on success and -1 on failure.
+ * Returns an owned O_PATH directory descriptor on success and -1 on failure.
  */
 static int open_directory(int dir_fd, const char *name,
 		const struct auditd_log_policy *policy)
 {
 	int fd;
 
+	/* Ancestors need search/getattr access, not SELinux directory read. */
 	fd = openat(dir_fd, name,
-		O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+		O_PATH|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
 	if (fd < 0)
 		return -1;
 	if (validate_directory(fd, policy, NULL) < 0) {
@@ -86,7 +87,7 @@ static int open_trusted_directory(int root_fd, const char *directory,
 		const struct auditd_log_policy *policy)
 {
 	char *component, *copy, *saveptr;
-	int dir_fd;
+	int dir_fd, fd;
 
 	dir_fd = fcntl(root_fd, F_DUPFD_CLOEXEC, 0);
 	if (dir_fd < 0)
@@ -99,8 +100,6 @@ static int open_trusted_directory(int root_fd, const char *directory,
 		goto bad_dir;
 	component = strtok_r(copy, "/", &saveptr);
 	while (component) {
-		int fd;
-
 		/* Dot components make the configured path needlessly ambiguous. */
 		if (strcmp(component, ".") == 0 ||
 				strcmp(component, "..") == 0) {
@@ -114,8 +113,14 @@ static int open_trusted_directory(int root_fd, const char *directory,
 		dir_fd = fd;
 		component = strtok_r(NULL, "/", &saveptr);
 	}
+	/* Permission repair needs a normal descriptor for fchmod/fchown. */
+	fd = openat(dir_fd, ".",
+		O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+	if (fd < 0)
+		goto bad_copy;
+	close(dir_fd);
 	free(copy);
-	return dir_fd;
+	return fd;
 
 bad_copy:
 	{
@@ -202,7 +207,7 @@ int auditd_log_path_open(struct auditd_log_path *path, const char *file,
 {
 	int root_fd, rc, saved_errno;
 
-	root_fd = open("/", O_RDONLY|O_DIRECTORY|O_CLOEXEC);
+	root_fd = open("/", O_PATH|O_DIRECTORY|O_CLOEXEC);
 	if (root_fd < 0)
 		return -1;
 	rc = auditd_log_path_openat(path, root_fd, file, policy);
