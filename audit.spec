@@ -17,6 +17,8 @@ Requires(post): systemd coreutils
 Requires(preun): systemd
 Requires(postun): systemd coreutils
 Recommends: initscripts-service
+# Retire the removed plugin and its exact-version audit dependencies.
+Obsoletes: audispd-plugins-zos < 4.2.3
 
 %description
 The audit package contains the user space utilities for
@@ -77,19 +79,6 @@ interface to the audit system, audispd. These plugins can do things
 like relay events to remote machines or analyze events for suspicious
 behavior.
 
-%package -n audispd-plugins-zos
-Summary: z/OS plugin for the audit event dispatcher
-License: GPL-2.0-or-later
-BuildRequires: openldap-devel libcap-ng-devel
-Requires: %{name}%{?_isa} = %{version}-%{release}
-Requires: %{name}-libs%{?_isa} = %{version}-%{release}
-
-%description -n audispd-plugins-zos
-The audispd-plugins-zos package provides a plugin that will forward all
-incoming audit events, as they happen, to a configured z/OS SMF (Service
-Management Facility) database, through an IBM Tivoli Directory Server
-(ITDS) set for Remote Audit service.
-
 %package rules
 Summary: audit rules and utilities
 License: GPL-2.0-or-later
@@ -107,7 +96,7 @@ The audit rules package contains the rules and utilities to load audit rules.
 autoreconf -fv --install
 %configure --with-python3=yes --enable-gssapi-krb5=yes \
 	   --with-arm --with-aarch64 --with-riscv --with-libcap-ng=yes \
-	   --without-golang --enable-zos-remote \
+	   --without-golang \
 	   --enable-experimental --with-io_uring
 
 make CFLAGS="%{optflags}" %{?_smp_mflags}
@@ -285,14 +274,7 @@ fi
 %attr(644,root,root) %{_mandir}/man8/audisp-statsd.8.gz
 %attr(644,root,root) %{_mandir}/man8/audisp-filter.8.gz
 
-%files -n audispd-plugins-zos
-%attr(644,root,root) %{_mandir}/man8/audispd-zos-remote.8.gz
-%attr(644,root,root) %{_mandir}/man5/zos-remote.conf.5.gz
-%config(noreplace) %attr(640,root,root) /etc/audit/plugins.d/audispd-zos-remote.conf
-%config(noreplace) %attr(640,root,root) /etc/audit/zos-remote.conf
-%attr(750,root,root) %{_sbindir}/audispd-zos-remote
-
 %changelog
-Thu Dec 03 2026 Steve Grubb <sgrubb@redhat.com> 4.2.3-1
+* Thu Dec 03 2026 Steve Grubb <sgrubb@redhat.com> 4.2.3-1
 - New upstream release
 

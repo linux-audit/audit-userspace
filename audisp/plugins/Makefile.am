@@ -27,7 +27,4 @@ SUBDIRS = af_unix remote syslog filter
 if ENABLE_EXPERIMENTAL
 SUBDIRS += ids statsd
 endif
-if ENABLE_ZOS_REMOTE
-SUBDIRS += zos-remote
-endif
 

@@ -36,7 +36,6 @@ jobs:
             libkrb5-dev \
             libcap-ng-dev \
             python3-dev swig \
-            libldap-dev \
             libssl-dev
 
       - name: Install dependencies (Fedora)
@@ -49,7 +48,6 @@ jobs:
             krb5-devel \
             libcap-ng-devel \
             python3-devel python-unversioned-command swig \
-            openldap-devel \
             openssl-devel
 
       - name: Install dependencies (Alpine/musl)
@@ -62,7 +60,6 @@ jobs:
             krb5-dev \
             libcap-ng-dev \
             python3-dev swig \
-            openldap-dev \
             openssl-dev
 
       - name: Set compiler
@@ -74,7 +71,7 @@ jobs:
           autoreconf -f --install
           ./configure --with-python3=yes --enable-gssapi-krb5=yes \
             --with-arm --with-aarch64 --with-libcap-ng=yes \
-            --without-golang --enable-zos-remote \
+            --without-golang \
             --enable-experimental --with-io_uring --enable-tls
           make -j$(nproc)
 

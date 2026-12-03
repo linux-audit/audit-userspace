@@ -30,7 +30,6 @@ an init script for OpenRC.
 * krb5-devel       (remote logging)
 * python3-devel    (python bindings)
 * swig             (python bindings)
-* openldap-devel   (zos-remote logging)
 * golang           (golang bindings)
 * openssl          (tls remote logging)
 

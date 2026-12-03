@@ -22,7 +22,7 @@ to do something like this as root:
 --infodir=/usr/share/info --sbindir=/sbin --libdir=/lib64 \
 --with-python3=yes --enable-gssapi-krb5=yes \
 --with-arm --with-aarch64 --with-riscv --with-libcap-ng=yes \
---without-golang --enable-zos-remote \
+--without-golang \
 --enable-experimental --with-io_uring --enable-tls
 
 make

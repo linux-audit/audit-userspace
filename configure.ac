@@ -146,12 +146,6 @@ AC_COMPILE_IFELSE(
 )
 AC_MSG_RESULT($DEALLOC)
 
-dnl; pthread_yield is used in zos-remote
-OLDLIBS="$LIBS"
-AC_SEARCH_LIBS(pthread_yield, pthread,
-	[AC_DEFINE(HAVE_PTHREAD_YIELD, 1, [Define to 1 if we have pthread_yield])], [])
-LIBS="$OLDLIBS"
-
 withval=""
 AC_MSG_CHECKING(whether to create python3 bindings)
 AC_ARG_WITH(python3,
@@ -233,27 +227,6 @@ if test "x$enable_listener" != "xno"; then
 fi
 AM_CONDITIONAL(ENABLE_LISTENER, test "x$enable_listener" != "xno")
 AC_MSG_RESULT($enable_listener)
-
-#audisp zos-remote plugin
-AC_ARG_ENABLE(zos-remote,
-	      [AS_HELP_STRING([--disable-zos-remote],
-			      [Disable audisp ZOS remote plugin])],
-	      enable_zos_remote=$enableval,
-	      enable_zos_remote=yes)
-if test $enable_zos_remote = yes; then
-	AC_CHECK_HEADER(lber.h, ldap_headers=yes, ldap_headers=no)
-	AC_CHECK_LIB(lber, ber_free, LDAP_LDADD=-llber)
-	if test x$LDAP_LDADD = x ; then
-		AC_MSG_ERROR(zos remote support was requested but the openldap library was not found)
-	fi
-	if test $ldap_headers = no ; then
-		AC_MSG_ERROR(openldap libraries found but headers are missing)
-	fi
-fi
-
-AC_MSG_CHECKING(whether to include audisp ZOS remote plugin)
-AM_CONDITIONAL(ENABLE_ZOS_REMOTE, test "x$enable_zos_remote" != "xno")
-AC_MSG_RESULT($enable_zos_remote)
 
 # legacy actions
 AC_MSG_CHECKING(whether to install legacy actions)
@@ -547,7 +520,7 @@ AC_CONFIG_FILES([Makefile common/Makefile autls/Makefile lib/Makefile lib/audit.
        docs/Makefile rules/Makefile init.d/Makefile
        audisp/Makefile audisp/test/Makefile
        audisp/plugins/Makefile audisp/plugins/af_unix/Makefile
-       audisp/plugins/remote/Makefile audisp/plugins/zos-remote/Makefile
+       audisp/plugins/remote/Makefile
        audisp/plugins/syslog/Makefile audisp/plugins/filter/Makefile
        audisp/plugins/ids/Makefile audisp/plugins/ids/rules/Makefile
        audisp/plugins/statsd/Makefile bindings/Makefile bindings/python/Makefile
