@@ -38,10 +38,10 @@ static int configure_certificate(SSL_CTX *ctx)
 {
 	EVP_PKEY *key = EVP_PKEY_Q_keygen(NULL, NULL, "RSA", 2048);
 	X509 *cert = X509_new();
-	X509_NAME *name;
+	X509_NAME *name = X509_NAME_new();
 	int rc = -1;
 
-	if (key == NULL || cert == NULL)
+	if (key == NULL || cert == NULL || name == NULL)
 		goto out;
 	if (!X509_set_version(cert, 2) ||
 	    !ASN1_INTEGER_set(X509_get_serialNumber(cert), 1) ||
@@ -49,9 +49,10 @@ static int configure_certificate(SSL_CTX *ctx)
 	    !X509_gmtime_adj(X509_getm_notAfter(cert), 3600) ||
 	    !X509_set_pubkey(cert, key))
 		goto out;
-	name = X509_get_subject_name(cert);
+	/* OpenSSL 4 exposes the certificate's name as const. */
 	if (!X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC,
 				(unsigned char *)"test-collector", -1, -1, 0) ||
+	    !X509_set_subject_name(cert, name) ||
 	    !X509_set_issuer_name(cert, name) ||
 	    !X509_sign(cert, key, EVP_sha256()) ||
 	    !SSL_CTX_use_certificate(ctx, cert) ||
@@ -59,6 +60,7 @@ static int configure_certificate(SSL_CTX *ctx)
 		goto out;
 	rc = 0;
 out:
+	X509_NAME_free(name);
 	X509_free(cert);
 	EVP_PKEY_free(key);
 	return rc;
@@ -70,10 +72,19 @@ static void *collector_handshake(void *arg)
 {
 	struct collector *server = arg;
 	SSL *ssl = SSL_new(server->ctx);
+	char byte;
+	int rc;
 
 	assert(ssl != NULL);
 	assert(SSL_set_fd(ssl, server->fd) == 1);
 	server->handshake_ok = SSL_accept(ssl) == 1;
+	if (server->handshake_ok) {
+		/* Keep the peer open until the client rejects certificate auth. */
+		rc = SSL_read(ssl, &byte, 1);
+		assert(rc <= 0);
+		assert(SSL_get_error(ssl, rc) == SSL_ERROR_ZERO_RETURN);
+		assert(SSL_shutdown(ssl) == 1);
+	}
 	SSL_free(ssl);
 	close(server->fd);
 	return NULL;
