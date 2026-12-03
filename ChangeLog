@@ -1,5 +1,6 @@
 4.2.3
 - Remove the z/OS remote plugin and its OpenLDAP build dependency
+- Don't open all dirs leading to logging dir to avoid selinux avcs
 
 4.2.2
 - Add Landlock audit types
