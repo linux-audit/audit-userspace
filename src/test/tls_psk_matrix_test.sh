@@ -72,7 +72,7 @@ passed=0
 failed=0
 skipped=0
 
-# run_case NAME C_PROFILE C_CIPHER C_GROUP S_PROFILE S_CIPHER S_GROUP EXPECT [S_PSK] [LEGACY] [EXP_CIPHER] [EXP_GROUP] [EXP_MSG] [EXP_CIPHERS] [C_PSK_HASH] [C_ACL] [S_PSK_HASH]
+# run_case NAME C_PROFILE C_CIPHER C_GROUP S_PROFILE S_CIPHER S_GROUP EXPECT [S_PSK] [LEGACY] [EXP_CIPHER] [EXP_GROUP] [EXP_MSG] [EXP_CIPHERS] [C_PSK_HASH] [C_ACL] [S_PSK_HASH] [SKIPFALLBACK]
 # EXPECT is ok or fail; S_PSK defaults to the shared PSK (pass ""
 # explicitly when using LEGACY); LEGACY=1 drives the sender with its
 # hash-directed filtering disabled (an older sender filtering
@@ -101,6 +101,7 @@ run_case()
 	local expciph="${11:--}" expgroup="${12:--}"
 	local expmsg="${13:-}" expciphers="${14:--}"
 	local cphash="${15:--}" cacl="${16:--}" sphash="${17:--}"
+	local skipfallback="${18:-}"
 	local cpid crc src
 
 	"$COLLECTOR" "$cprof" "$cciph" "$cgrp" "$TMPDIR/test.psk" \
@@ -119,6 +120,7 @@ run_case()
 		sleep 0.1
 	done
 	if [ -z "$port" ]; then
+		kill "$cpid" 2>/dev/null
 		wait "$cpid"
 		crc=$?
 		if [ "$crc" = 77 ]; then
@@ -159,8 +161,24 @@ run_case()
 		return
 	fi
 
+	if [ -n "$skipfallback" ] &&
+	   { grep -q "^GROUPS fallback" "$TMPDIR/collector.log" ||
+	     grep -q "^GROUPS fallback" "$TMPDIR/sender.log"; }; then
+		echo "SKIP $name (key exchange fallback applied)"
+		skipped=$((skipped + 1))
+		return
+	fi
+
 	if [ "$expect" = ok ]; then
 		if [ "$src" = 0 ] && [ "$crc" = 0 ]; then
+			# An explicit EXP_GROUP names the expected group.  When
+			# absent, the hybrid-first rule applies: profiles that
+			# lead with PQC hybrids must actually negotiate one --
+			# an enabled option can fall back silently when a peer
+			# does not support it.  A hybrid is required only when
+			# the profile's own groups installed; on builds where
+			# the classical fallback fired, a classical group is
+			# the expected outcome.
 			if [ "$expgroup" != "-" ]; then
 				local grp
 				grp=$(sed -n 's/^GROUP //p' \
@@ -170,15 +188,46 @@ run_case()
 					skipped=$((skipped + 1))
 					return
 				fi
-				if [ "$(printf '%s' "$grp" | \
-				    tr '[:upper:]' '[:lower:]')" != \
-				    "$(printf '%s' "$expgroup" | \
-				    tr '[:upper:]' '[:lower:]')" ]; then
+				# EXP_GROUP may list alternative names
+				# ("P-384|secp384r1"): OpenSSL releases
+				# render the same group differently.
+				# Compare each alternative separately;
+				# tr sets mixing [:class:] with
+				# literals corrupt the mapping.
+				local grpl altgrp grpok=0
+				grpl=$(printf '%s' "$grp" | \
+					tr '[:upper:]' '[:lower:]')
+				for altgrp in $(printf '%s' "$expgroup" | \
+						tr '|' ' '); do
+					if [ "$grpl" = "$(printf '%s' \
+						"$altgrp" | \
+						tr '[:upper:]' \
+						'[:lower:]')" ]; then
+						grpok=1
+						break
+					fi
+				done
+				if [ "$grpok" != 1 ]; then
 					echo "FAIL $name: negotiated group '$grp', expected '$expgroup'"
 					failed=$((failed + 1))
 					return
 				fi
+			elif [ "$cprof" != system ] && [ "$cgrp" = "-" ] &&
+			   ! grep -q "^GROUPS fallback" \
+				"$TMPDIR/collector.log"; then
+				local grp
+				grp=$(sed -n 's/^GROUP //p' \
+					"$TMPDIR/collector.log")
+				# unknown: the build cannot name groups
+				# (or the handshake reported none)
+				case "$grp" in
+				*MLKEM*|unknown) ;;
+				*) echo "FAIL $name: negotiated classical group '$grp'"
+					failed=$((failed + 1))
+					return ;;
+				esac
 			fi
+
 			if [ "$expciphers" != "-" ]; then
 				local ciphers
 				ciphers=$(sed -n 's/^CIPHERS //p' \
