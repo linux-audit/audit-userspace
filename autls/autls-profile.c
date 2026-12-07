@@ -51,9 +51,11 @@ int autls_is_pqc_group(const char *name)
 
 /*
  * Default TLS 1.3 ciphersuite string for compatible and PQC profiles.
- * SHA-256 ciphers are listed first because RFC 8446 s4.2.11 mandates
- * SHA-256 as the hash for external PSK binders; AES-256-GCM (SHA-384)
- * is unreachable in PSK mode unless a SHA-384 binder is selected.
+ * SHA-256 ciphers lead because RFC 9846 s4.3.11 defaults external
+ * PSK binders to SHA-256 when no hash was specified at PSK creation
+ * (SHA-384 is the allowed alternative); the send side's
+ * the sender's hash-directed filter trims to the bound hash.
+
  */
 #define AUTLS_DEFAULT_CIPHERS \
 	"TLS_AES_128_GCM_SHA256:" \
@@ -233,6 +235,43 @@ const SSL_CIPHER *autls_find_tls13_cipher(SSL *ssl, const EVP_MD *md)
 }
 
 /*
+ * autls_find_tls13_cipher_strict - select a TLS 1.3 cipher matching
+ * a digest, with no fallback
+ * @ssl: active SSL connection
+ * @md: required hash algorithm
+ *
+ * Like autls_find_tls13_cipher, but returns NULL when no configured
+ * TLS 1.3 suite carries @md's handshake digest, instead of falling
+ * back to any TLS 1.3 cipher.  The fallback silently builds a PSK
+ * session whose binder digest differs from the intended bound hash,
+ * which is a silent hash substitution; PSK binder construction must
+ * use this strict form.
+ */
+const SSL_CIPHER *autls_find_tls13_cipher_strict(SSL *ssl, const EVP_MD *md)
+{
+	STACK_OF(SSL_CIPHER) *ciphers;
+	int i;
+
+	if (ssl == NULL || md == NULL)
+		return NULL;
+	ciphers = SSL_get_ciphers(ssl);
+	if (ciphers == NULL)
+		return NULL;
+
+	for (i = 0; i < sk_SSL_CIPHER_num(ciphers); i++) {
+		const SSL_CIPHER *c = sk_SSL_CIPHER_value(ciphers, i);
+		const char *ver = SSL_CIPHER_get_version(c);
+
+		if (ver == NULL || strcmp(ver, "TLSv1.3") != 0)
+			continue;
+		if (EVP_MD_type(SSL_CIPHER_get_handshake_digest(c))
+		    == EVP_MD_type(md))
+			return c;
+	}
+	return NULL;
+}
+
+/*
  * autls_find_tls13_cipher_for_pending - select a TLS 1.3 cipher
  * matching the digest of the cipher OpenSSL has already selected
  * for this connection
@@ -324,53 +363,56 @@ int autls_ciphersuites_have_digest(const SSL_CTX *ctx, const EVP_MD *md)
 }
 
 /*
- * autls_reorder_ciphersuites_sha256_first - reorder the context's
- * effective TLS 1.3 ciphersuites so SHA-256 suites come first
+ * autls_filter_ciphersuites_digest - keep only the TLS 1.3 suites
+ * whose handshake digest matches a bound hash
  * @ctx: SSL_CTX whose cipher list to adjust
+ * @md: the PSK binder hash this endpoint is bound to
  *
- * For TLS 1.3 external PSKs the binder digest must match the
- * negotiated cipher's digest, and PSK clients build SHA-256 binders
- * by default.  Reads the context's effective cipher list, keeps only
- * the TLS 1.3 suites, and re-applies them with SHA-256-digest suits
- * first, relative order preserved within each digest group.  The
- * allowed set of suites never changes, only the preference order.
- * Returns 0 on success, -1 on error (the context is left unchanged).
+ * OpenSSL fixes the negotiated cipher from the ClientHello offer
+ * (client-offer order without server preference, the server's own
+ * configured order under SSL_OP_CIPHER_SERVER_PREFERENCE) before
+ * the PSK extension is parsed, and drops a PSK whose session
+ * digest differs from that cipher.  Reordering alone does not
+ * cover a server-preference collector whose own list leads a
+ * different hash: it can pick a mismatching suite from the offer
+ * tail. Offering ONLY suites that hash the bound binder removes
+ * every suite the collector could mismatch on, from any
+ * preference order, while the configured order is preserved
+ * among the remaining suites.  Returns 0 on success, -1 on error
+ * (the context is left unchanged; an empty result is an error the
+ * caller reports).
  */
-int autls_reorder_ciphersuites_sha256_first(SSL_CTX *ctx)
+int autls_filter_ciphersuites_digest(SSL_CTX *ctx, const EVP_MD *md)
 {
 	STACK_OF(SSL_CIPHER) *ciphers;
 	char buf[512];
 	size_t used = 0;
-	int i, pass;
+	int i;
 
+	if (ctx == NULL || md == NULL)
+		return -1;
 	ciphers = SSL_CTX_get_ciphers(ctx);
 	if (ciphers == NULL)
 		return -1;
 
-	/* Pass 0 collects SHA-256 suites, pass 1 the rest. */
-	for (pass = 0; pass < 2; pass++) {
-		for (i = 0; i < sk_SSL_CIPHER_num(ciphers); i++) {
-			const SSL_CIPHER *c =
-				sk_SSL_CIPHER_value(ciphers, i);
-			const char *ver, *name;
-			int sha256;
+	for (i = 0; i < sk_SSL_CIPHER_num(ciphers); i++) {
+		const SSL_CIPHER *c =
+			sk_SSL_CIPHER_value(ciphers, i);
+		const char *ver, *name;
 
-			ver = SSL_CIPHER_get_version(c);
-			if (!ver || strcmp(ver, "TLSv1.3") != 0)
-				continue;
-			sha256 = EVP_MD_type(
-				SSL_CIPHER_get_handshake_digest(c))
-				== EVP_MD_type(EVP_sha256());
-			if (sha256 != (pass == 0))
-				continue;
-			name = SSL_CIPHER_get_name(c);
-			if (used > 0 && used + 1 < sizeof(buf))
-				buf[used++] = ':';
-			if (used + strlen(name) >= sizeof(buf))
-				return -1;
-			memcpy(buf + used, name, strlen(name));
-			used += strlen(name);
-		}
+		ver = SSL_CIPHER_get_version(c);
+		if (ver == NULL || strcmp(ver, "TLSv1.3") != 0)
+			continue;
+		if (EVP_MD_type(SSL_CIPHER_get_handshake_digest(c))
+		    != EVP_MD_type(md))
+			continue;
+		name = SSL_CIPHER_get_name(c);
+		if (used > 0 && used + 1 < sizeof(buf))
+			buf[used++] = ':';
+		if (used + strlen(name) >= sizeof(buf))
+			return -1;
+		memcpy(buf + used, name, strlen(name));
+		used += strlen(name);
 	}
 	if (used == 0)
 		return -1;

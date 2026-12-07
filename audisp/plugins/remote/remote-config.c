@@ -86,6 +86,8 @@ static int krb5_key_file_parser(struct nv_pair *nv, int line,
 		remote_conf_t *config);
 static int tls_psk_file_parser(struct nv_pair *nv, int line,
 		remote_conf_t *config);
+static int tls_psk_hash_parser(struct nv_pair *nv, int line,
+		remote_conf_t *config);
 static int tls_psk_identity_parser(struct nv_pair *nv, int line,
 		remote_conf_t *config);
 static int tls_cipher_suites_parser(struct nv_pair *nv, int line,
@@ -141,6 +143,7 @@ static const struct kw_pair keywords[] =
   {"krb5_key_file",          krb5_key_file_parser,              0 },
   {"tls_psk_file",           tls_psk_file_parser,              0 },
   {"tls_psk_identity",       tls_psk_identity_parser,          0 },
+  {"tls_psk_hash",           tls_psk_hash_parser,              0 },
   {"tls_cipher_suites",      tls_cipher_suites_parser,         0 },
   {"tls_key_exchange",       tls_key_exchange_parser,          0 },
   {"tls_require_pqc",        tls_require_pqc_parser,           0 },
@@ -256,6 +259,7 @@ void clear_config(remote_conf_t *config)
 #ifdef HAVE_TLS
 	config->tls_psk_file = NULL;
 	config->tls_psk_identity = NULL;
+	config->tls_psk_hash = PSK_HASH_SHA256;
 	config->tls_cipher_suites = NULL;
 	config->tls_key_exchange = NULL;
 	config->tls_require_pqc = 0;
@@ -885,6 +889,7 @@ static int fname(struct nv_pair *nv, int line, remote_conf_t *config) \
 		line); \
 	return 0; \
 }
+TLS_STUB(tls_psk_hash_parser)
 TLS_STUB(tls_psk_file_parser)
 TLS_STUB(tls_psk_identity_parser)
 TLS_STUB(tls_cipher_suites_parser)
@@ -910,6 +915,31 @@ static int tls_require_pqc_parser(struct nv_pair *nv, int line,
 		syslog(LOG_ERR,
 			"Value %s for tls_require_pqc is invalid "
 			"at line %d; must be yes or no",
+			nv->value, line);
+		return 1;
+	}
+	return 0;
+}
+
+/*
+ * Binder hash for this sender's PSK (RFC 9846 s4.3.11: one hash per
+ * externally established PSK, SHA-256 when not set; SHA-384 is the
+ * only other hash TLS 1.3 cipher suites use).  Stays symbol-free so
+ * remote-config.o keeps linking into binaries without libcrypto;
+ * the accepted names are exactly what autls_parse_psk_hash_nid()
+ * accepts on the collector side, and the testbench pins both.
+ */
+static int tls_psk_hash_parser(struct nv_pair *nv, int line,
+		remote_conf_t *config)
+{
+	if (strcasecmp(nv->value, "sha256") == 0)
+		config->tls_psk_hash = PSK_HASH_SHA256;
+	else if (strcasecmp(nv->value, "sha384") == 0)
+		config->tls_psk_hash = PSK_HASH_SHA384;
+	else {
+		syslog(LOG_ERR,
+			"Value '%s' for tls_psk_hash is not valid at "
+			"line %d; must be sha256 or sha384",
 			nv->value, line);
 		return 1;
 	}

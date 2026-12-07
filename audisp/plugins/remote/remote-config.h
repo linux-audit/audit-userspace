@@ -36,6 +36,7 @@ typedef enum { OA_IGNORE, OA_SYSLOG, OA_SUSPEND, OA_SINGLE,
 typedef enum { TLS_AUTH_PSK } tls_auth_t;
 typedef enum { TLS_PROFILE_COMPATIBLE, TLS_PROFILE_SYSTEM,
 		TLS_PROFILE_PQC } tls_crypto_profile_t;
+typedef enum { PSK_HASH_SHA256, PSK_HASH_SHA384 } tls_psk_hash_t;
 #endif
 
 typedef struct remote_conf
@@ -58,6 +59,7 @@ typedef struct remote_conf
 #ifdef HAVE_TLS
 	const char *tls_psk_file;
 	const char *tls_psk_identity;
+	tls_psk_hash_t tls_psk_hash;
 	const char *tls_cipher_suites;
 	const char *tls_key_exchange;
 	int tls_require_pqc;

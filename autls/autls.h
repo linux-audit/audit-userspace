@@ -73,8 +73,14 @@ int autls_parse_psk_hash_nid(const char *name, autls_log_fn log_fn)
 	__wur;
 int autls_ciphersuites_have_digest(const SSL_CTX *ctx, const EVP_MD *md)
 	__wur;
-int autls_reorder_ciphersuites_sha256_first(SSL_CTX *ctx)
-	__nonnull((1)) __wur;
+/* md may be NULL (an unconfigured PSK context): returns NULL
+ * rather than crashing -- do NOT mark md __nonnull, the in-body
+ * NULL check is load-bearing and __nonnull lets the compiler
+ * delete it. */
+const SSL_CIPHER *autls_find_tls13_cipher_strict(SSL *ssl, const EVP_MD *md)
+	__wur;
+int autls_filter_ciphersuites_digest(SSL_CTX *ctx, const EVP_MD *md)
+	__wur;
 const char *autls_profile_ciphers(int profile)
 	__attribute_pure__ __wur;
 const char *autls_profile_groups(int profile)

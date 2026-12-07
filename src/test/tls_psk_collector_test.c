@@ -11,9 +11,11 @@
  *           <group-override|-> <psk-file> <identity> <port> \
  *           [psk-hash] [acl-file|-]
  *
- * psk-hash (sha256 or sha384) sets the global tls_psk_hash ("-" or
- * absent = the SHA-256 default); acl-file points at a
- * tls_allowed_clients file for per-identity-key cases ("-" = none).
+ * psk-hash (sha256 or sha384) sets the global tls_psk_hash
+ * ("-" or absent = the SHA-256 default); acl-file points at a
+ * tls_allowed_clients file for per-identity-key cases, or the
+ * literal "srvpref" to run with SSL_OP_CIPHER_SERVER_PREFERENCE
+ * ("-" = neither).
  *
  * Prints "PORT <n>" once listening (the actual port when <port> is 0).
  * Exit codes: 0 handshake completed, 1 handshake failed or context
@@ -127,6 +129,7 @@ int main(int argc, char *argv[])
 	SSL_CTX *ctx;
 	SSL *ssl;
 	int listen_fd, client_fd, port, profile;
+	int srvpref = 0;
 	int rc;
 
 	if (argc != 7 && argc != 9) {
@@ -161,7 +164,8 @@ int main(int argc, char *argv[])
 	conf.tls_psk_identity = argv[5];
 	conf.tls_psk_hash = PSK_HASH_SHA256;
 	conf.tls_allowed_clients = NULL;
-	if (argc == 9) {
+	srvpref = (argc == 9 && strcmp(argv[8], "srvpref") == 0);
+	if (argc == 9 && !srvpref) {
 		if (strcasecmp(argv[7], "sha384") == 0)
 			conf.tls_psk_hash = PSK_HASH_SHA384;
 		else if (strcasecmp(argv[7], "sha256") != 0 &&
@@ -183,6 +187,11 @@ int main(int argc, char *argv[])
 		fprintf(stderr, "collector: no TLS context after init\n");
 		return 1;
 	}
+
+	/* Regression-case option: negotiate in the collector's own
+	 * configured order rather than client-offer order. */
+	if (srvpref)
+		SSL_CTX_set_options(ctx, SSL_OP_CIPHER_SERVER_PREFERENCE);
 
 	/* Report the effective TLS 1.3 ciphersuite list, in order: the
 	 * matrix asserts the configuration's order survives untouched

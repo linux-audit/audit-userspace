@@ -6,7 +6,11 @@
  * exactly one TLS 1.3 handshake against tls_psk_collector_test.
  *
  * Usage: tls-psk-sender-test <profile> <cipher-override|-> \
- *           <group-override|-> <psk-file> <identity> <port>
+ *           <group-override|-> <psk-file> <identity> <port> \
+ *           [psk-hash]
+ *
+ * psk-hash (sha256 or sha384) sets the sender's tls_psk_hash
+ * ("-" or absent = the SHA-256 default).
  *
  * Exit codes: 0 handshake completed, 1 handshake failed or context
  * setup failed, 77 requested key exchange groups unavailable
@@ -93,9 +97,10 @@ int main(int argc, char *argv[])
 	int fd, port, profile;
 	int rc;
 
-	if (argc != 7) {
+	if (argc != 7 && argc != 8) {
 		fprintf(stderr, "usage: %s <profile> <cipher-override|-> "
-			"<group-override|-> <psk-file> <identity> <port>\n",
+			"<group-override|-> <psk-file> <identity> <port> "
+			"[psk-hash]\n",
 			argv[0]);
 		return 2;
 	}
@@ -117,10 +122,81 @@ int main(int argc, char *argv[])
 	config.tls_key_exchange = group_override;
 	config.tls_psk_file = argv[4];
 	config.tls_psk_identity = argv[5];
+	config.tls_psk_hash = PSK_HASH_SHA256;
+	if (argc == 8) {
+		if (strcasecmp(argv[7], "sha384") == 0)
+			config.tls_psk_hash = PSK_HASH_SHA384;
+		else if (strcasecmp(argv[7], "sha256") != 0 &&
+			 strcmp(argv[7], "-") != 0) {
+			fprintf(stderr, "sender: bad psk-hash '%s'\n",
+				argv[7]);
+			return 2;
+		}
+	}
 
 	if (init_tls_context() != 0) {
 		fprintf(stderr, "sender: TLS context init failed\n");
 		return 1;
+	}
+
+	/* Test-only legacy-sender simulation: stand in for a client
+	 * running an older audit release without hash-directed
+	 * ordering, by re-applying the configured list verbatim and
+	 * so undoing the bound-hash filter.  Pair with explicit
+	 * cipher overrides to build older-Sender shapes. */
+	if (getenv("TLS_TEST_LEGACY_ORDER") != NULL) {
+		const char *orig = cipher_override ? cipher_override :
+			autls_profile_ciphers(profile);
+
+		/* The system profile's pre-filter order is the
+		 * policy-default list, which cannot be reconstructed
+		 * from the filtered context; the driver passes it
+		 * as an explicit override for those cases instead. */
+		if (orig == NULL) {
+			fprintf(stderr, "sender: legacy simulation needs "
+				"an explicit cipher override\n");
+			return 2;
+		}
+		if (!SSL_CTX_set_ciphersuites(tls_ctx, orig)) {
+			fprintf(stderr, "sender: legacy reorder failed\n");
+			return 1;
+		}
+	}
+
+	/* Partition predicate: whenever the configured list contains
+	 * a suite hashing the bound binder hash, the offer must lead
+	 * with one, so the negotiation that OpenSSL fixes from this
+	 * ClientHello can pick a cipher the PSK binder can match. */
+	{
+		STACK_OF(SSL_CIPHER) *ciphers = SSL_CTX_get_ciphers(tls_ctx);
+		int i, n_tls13 = 0, match_present = 0, first_match = 0;
+
+		for (i = 0; ciphers && i < sk_SSL_CIPHER_num(ciphers);
+		     i++) {
+			const SSL_CIPHER *c =
+				sk_SSL_CIPHER_value(ciphers, i);
+			const char *ver = SSL_CIPHER_get_version(c);
+			int match;
+
+			if (!ver || strcmp(ver, "TLSv1.3") != 0)
+				continue;
+			match = EVP_MD_type(
+				SSL_CIPHER_get_handshake_digest(c))
+				== EVP_MD_type(psk_bound_hash);
+			if (n_tls13++ == 0)
+				first_match = match;
+			if (match)
+				match_present = 1;
+		}
+		if (getenv("TLS_TEST_LEGACY_ORDER") != NULL) {
+			/* legacy-sender simulation: order left as
+			 * configured; self-check intentionally off */
+		} else if (match_present && !first_match) {
+			fprintf(stderr, "sender: first TLS 1.3 suite "
+				"offered does not hash the bound PSK "
+				"hash\n");
+			return 1;
+		}
 	}
 
 	fd = socket(AF_INET, SOCK_STREAM, 0);

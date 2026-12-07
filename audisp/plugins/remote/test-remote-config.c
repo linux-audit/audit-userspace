@@ -55,10 +55,49 @@ static void test_legacy_tls_keywords_rejected(void)
 		assert(kw_lookup(legacy_keywords[i])->name == NULL);
 }
 
+/*
+ * test_tls_psk_hash_parser - accepted values and rejection
+ *
+ * The accepted names must stay in lockstep with the collector-side
+ * hash= values (autls_parse_psk_hash_nid) and the daemon's
+ * tls_psk_hash parser; the matrix's binder-hash cases consume this
+ * option per sender.
+ * Returns: None.
+ */
+static void test_tls_psk_hash_parser(void)
+{
+	struct nv_pair nv;
+	remote_conf_t conf;
+
+	/* Start from the non-zero value so the sha256 pin below
+	 * discriminates: PSK_HASH_SHA256 is the zero value, which
+	 * memset alone already satisfies. */
+	conf.tls_psk_hash = PSK_HASH_SHA384;
+	memset(&nv, 0, sizeof(nv));
+	nv.name = "tls_psk_hash";
+	nv.value = "sha256";
+	assert(tls_psk_hash_parser(&nv, 1, &conf) == 0);
+	assert(conf.tls_psk_hash == PSK_HASH_SHA256);
+
+	memset(&nv, 0, sizeof(nv));
+	nv.name = "tls_psk_hash";
+	nv.value = "SHA384";
+	assert(tls_psk_hash_parser(&nv, 1, &conf) == 0);
+	assert(conf.tls_psk_hash == PSK_HASH_SHA384);
+
+	memset(&nv, 0, sizeof(nv));
+	nv.name = "tls_psk_hash";
+	nv.value = "sha512";
+	assert(tls_psk_hash_parser(&nv, 1, &conf) == 1);
+	/* reject path leaves the last accepted value in place */
+	assert(conf.tls_psk_hash == PSK_HASH_SHA384);
+}
+
 int main(void)
 {
 	test_parse_uint_rejects_narrowed_value();
 	test_parse_uint_accepts_range_limit();
 	test_legacy_tls_keywords_rejected();
+	test_tls_psk_hash_parser();
 	return 0;
 }
