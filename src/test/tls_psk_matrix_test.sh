@@ -31,15 +31,35 @@ fi
 TMPDIR=$(mktemp -d) || exit 1
 trap 'rm -rf "$TMPDIR"' EXIT
 
-# 256-bit PSK as hex; read from urandom to avoid depending on the
-# openssl CLI being present in minimal test environments.
+# 256-bit PSKs as hex; read from urandom to avoid depending on the
+# openssl CLI being present in minimal test environments.  A second,
+# different key drives the negative-control case.
 PSK_HEX=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
 if [ ${#PSK_HEX} != 64 ]; then
 	echo "tls_psk_matrix: PSK generation failed"
 	exit 1
 fi
 printf '%s\n' "$PSK_HEX" > "$TMPDIR/test.psk"
-chmod 0400 "$TMPDIR/test.psk" || exit 1
+PSK2_HEX=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+printf '%s\n' "$PSK2_HEX" > "$TMPDIR/wrong.psk"
+# Two more distinct keys for the tls_allowed_clients per-identity
+# cases; production enforces root-owned mode 0400 key files and the
+# loader rejects identical key material across entries.
+PSK3_HEX=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+PSK4_HEX=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+printf '%s\n' "$PSK3_HEX" > "$TMPDIR/host-a.key"
+printf '%s\n' "$PSK4_HEX" > "$TMPDIR/host-b.key"
+chmod 0400 "$TMPDIR/test.psk" "$TMPDIR/wrong.psk" \
+	"$TMPDIR/host-a.key" "$TMPDIR/host-b.key" || exit 1
+cat > "$TMPDIR/acl_one.key" <<EOFACL
+# identity   status    notes
+matrix-test  enabled   key=$TMPDIR/host-a.key
+EOFACL
+cat > "$TMPDIR/acl_hash384.key" <<EOFACL
+# identity   status    key file                  binder hash
+matrix-test  enabled   key=$TMPDIR/host-b.key hash=sha384
+EOFACL
+chmod 0644 "$TMPDIR/acl_one.key" "$TMPDIR/acl_hash384.key" || exit 1
 IDENTITY=matrix-test
 
 passed=0
@@ -67,10 +87,12 @@ run_case()
 	local spsk="${9:-$TMPDIR/test.psk}"
 	local expciph="${11:--}" expgroup="${12:--}"
 	local expmsg="${13:-}" expciphers="${14:--}"
+	local cphash="${15:--}" cacl="${16:--}"
 	local cpid crc src
 
 	"$COLLECTOR" "$cprof" "$cciph" "$cgrp" "$TMPDIR/test.psk" \
-		"$IDENTITY" 0 >"$TMPDIR/collector.log" 2>&1 &
+		"$IDENTITY" 0 "$cphash" "$cacl" \
+		>"$TMPDIR/collector.log" 2>&1 &
 	cpid=$!
 
 	# Wait for the collector to report its listening port.
@@ -97,7 +119,7 @@ run_case()
 		return
 	fi
 
-	timeout 30 "$SENDER" "$sprof" "$sciph" "$sgrp" "$TMPDIR/test.psk" \
+	timeout 30 "$SENDER" "$sprof" "$sciph" "$sgrp" "$spsk" \
 		"$IDENTITY" "$port" >"$TMPDIR/sender.log" 2>&1
 	src=$?
 
@@ -196,12 +218,60 @@ run_case pqc-default pqc - - pqc - - ok
 run_case sender-sha256-first compatible - - compatible \
 	"TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256" - ok
 run_case system-collector-compatible-sender system - - compatible - - ok
+
+# SHA-384-only senders: the session follows the pending cipher for
+# the entire offer (regression coverage for pending derivation), so
+# the collector must be bound to SHA-384 for them to connect at all.
 run_case sender-sha384-only compatible - - compatible \
-	"TLS_AES_256_GCM_SHA384" - ok
+	"TLS_AES_256_GCM_SHA384" - ok "" "" - - "" - sha384
 run_case sender-sha384-only-system system - - compatible \
-	"TLS_AES_256_GCM_SHA384" - ok
+	"TLS_AES_256_GCM_SHA384" - ok "" "" - - "" - sha384
 run_case sender-sha384-only-pqc pqc - - compatible \
-	"TLS_AES_256_GCM_SHA384" - ok
+	"TLS_AES_256_GCM_SHA384" - ok "" "" - - "" - sha384
+
+# Binder-hash enforcement.  OpenSSL fixes the pending cipher from
+# the client's offer before it parses the PSK extension, so when the
+# offer head hashes differently than the identity's bound hash the
+# collector rejects with the psk-hash-mismatch reason instead of
+# letting the library drop the PSK (whose error output differs
+# across OpenSSL versions).
+run_case system-system system - - system - - fail "" "" - - psk-hash-mismatch
+run_case sender-sha384-first compatible - - compatible \
+	"TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256" - fail "" "" - - psk-hash-mismatch
+run_case sender-sha384-first-system system - - system \
+	"TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256" - fail "" "" - - psk-hash-mismatch
+run_case collector-sha384-first-override-sha384-first-sender compatible \
+	"TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256" - compatible \
+	"TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256" - fail "" "" - - psk-hash-mismatch
+
+# A SHA-256-default sender against a SHA-384-bound identity, with
+# both hashes configured on both ends: rejected, reason in the log.
+run_case enforcement-mixed-hash compatible - - compatible - - fail "" "" - - psk-hash-mismatch "" sha384
+
+# A SHA-384-bound identity with no SHA-384 suite configured can
+# never complete: rejected, reason in the log.
+run_case enforcement-no-sha384-suite compatible "TLS_AES_128_GCM_SHA256" - compatible - - fail "" "" - - psk-hash-mismatch "" sha384
+
+# The configured cipher order is honored exactly as written: with
+# no server preference the offer rules, a SHA-384-first collector
+# override negotiates the sender's offered SHA-256 suite, and the
+# effective list the context reports matches the override byte for
+# byte.
+run_case collector-sha384-first-override compatible \
+	"TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256" - compatible - - ok "" "" TLS_AES_128_GCM_SHA256 - "" "TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256"
+
+# tls_allowed_clients per-identity keys, with the binder hash bound
+# per identity: a hash=sha384 entry negotiates the SHA-384 suite for
+# a SHA-384-leading sender, and rejects a SHA-256-default sender
+# with the reason in the log.  A plain key= entry (no hash=) keeps
+# the SHA-256 default.
+run_case acl-per-identity-key compatible - - compatible - - ok "$TMPDIR/host-a.key" "" - - "" - - "$TMPDIR/acl_one.key"
+run_case acl-per-identity-hash384 compatible - - compatible \
+	"TLS_AES_256_GCM_SHA384" - ok "$TMPDIR/host-b.key" "" TLS_AES_256_GCM_SHA384 - "" - - "$TMPDIR/acl_hash384.key"
+run_case acl-per-identity-hash384-mismatch compatible - - compatible - - fail "$TMPDIR/host-b.key" "" - - psk-hash-mismatch - - "$TMPDIR/acl_hash384.key"
+# Negative control: a different PSK must be rejected, so a passing
+# matrix cannot be passing vacuously.
+run_case wrong-psk compatible - - compatible - - fail "$TMPDIR/wrong.psk"
 
 
 echo "tls_psk_matrix: $passed passed, $failed failed, $skipped skipped"

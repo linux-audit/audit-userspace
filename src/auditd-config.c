@@ -145,6 +145,8 @@ static int tls_require_pqc_parser(const struct nv_pair *nv, int line,
 		struct daemon_conf *config);
 static int tls_auth_parser(const struct nv_pair *nv, int line,
 		struct daemon_conf *config);
+static int tls_psk_hash_parser(const struct nv_pair *nv, int line,
+		struct daemon_conf *config);
 static int tls_crypto_profile_parser(const struct nv_pair *nv, int line,
 		struct daemon_conf *config);
 static int tls_allowed_clients_parser(const struct nv_pair *nv, int line,
@@ -237,6 +239,7 @@ static const struct kw_pair keywords[] =
   {"tls_key_exchange",         tls_key_exchange_parser,         0 },
   {"tls_require_pqc",          tls_require_pqc_parser,          0 },
   {"tls_auth",                 tls_auth_parser,                 0 },
+  {"tls_psk_hash",             tls_psk_hash_parser,             0 },
   {"tls_crypto_profile",       tls_crypto_profile_parser,       0 },
   {"tls_allowed_clients",      tls_allowed_clients_parser,      0 },
   {"distribute_network",       distribute_network_parser,       0 },
@@ -413,6 +416,7 @@ void clear_config(struct daemon_conf *config)
 	config->tls_require_pqc = 0;
 	config->tls_auth = TLS_AUTH_PSK;
 	config->tls_crypto_profile = TLS_PROFILE_COMPATIBLE;
+	config->tls_psk_hash = PSK_HASH_SHA256;
 	config->tls_allowed_clients = NULL;
 #endif
 	config->distribute_network_events = 0;
@@ -1876,6 +1880,36 @@ TLS_PARSER_S(tls_cipher_suites_parser, tls_cipher_suites, tls_string_parser_s)
 TLS_PARSER_S(tls_key_exchange_parser, tls_key_exchange, tls_string_parser_s)
 TLS_PARSER_S(tls_allowed_clients_parser, tls_allowed_clients, tls_path_parser_s)
 
+/*
+ * Binder hash for PSKs authorized by the shared-key modes
+ * (tls_psk_file with or without tls_allowed_clients).  Per RFC 9846
+ * s4.3.11 each externally established PSK carries exactly one hash;
+ * SHA-256 is the default and SHA-384 is the other hash TLS 1.3
+ * suites use.  Per-identity hash= entries on tls_allowed_clients
+ * override this per identity.
+ */
+static int tls_psk_hash_parser(const struct nv_pair *nv, int line,
+		struct daemon_conf *config)
+{
+	/* auditd-config.o is linked into tools that carry no crypto
+	 * library, so this parser stays symbol-free: the accepted
+	 * names (sha256, sha384, case-insensitive) are exactly what
+	 * autls_parse_psk_hash_nid() accepts for tls_allowed_clients
+	 * hash= entries, and the testbench pins both. */
+	if (strcasecmp(nv->value, "sha256") == 0)
+		config->tls_psk_hash = PSK_HASH_SHA256;
+	else if (strcasecmp(nv->value, "sha384") == 0)
+		config->tls_psk_hash = PSK_HASH_SHA384;
+	else {
+		audit_msg(LOG_ERR,
+			"Value '%s' for tls_psk_hash is not valid "
+			"at line %d; must be sha256 or sha384",
+			nv->value, line);
+		return 1;
+	}
+	return 0;
+}
+
 static int tls_require_pqc_parser(const struct nv_pair *nv, int line,
 		struct daemon_conf *config)
 {
@@ -1943,6 +1977,7 @@ TLS_STUB_S(tls_psk_identity_parser)
 TLS_STUB_S(tls_cipher_suites_parser)
 TLS_STUB_S(tls_key_exchange_parser)
 TLS_STUB_S(tls_require_pqc_parser)
+TLS_STUB_S(tls_psk_hash_parser)
 TLS_STUB_S(tls_auth_parser)
 TLS_STUB_S(tls_crypto_profile_parser)
 TLS_STUB_S(tls_allowed_clients_parser)

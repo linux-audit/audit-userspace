@@ -232,6 +232,34 @@ static void clear_sane_config(struct daemon_conf *config)
 	config->admin_space_left = 0;
 }
 
+static void test_tls_psk_hash_parser(void)
+{
+	struct daemon_conf config;
+	struct nv_pair nv;
+
+	memset(&config, 0, sizeof(config));
+	reset_allocs(-1);
+
+	/* Start from the non-zero value so the sha256 pins below
+	 * discriminate: PSK_HASH_SHA256 is the zero value, which
+	 * memset alone already satisfies. */
+	config.tls_psk_hash = PSK_HASH_SHA384;
+
+	nv = (struct nv_pair){ "tls_psk_hash", "sha256", NULL };
+	assert(tls_psk_hash_parser(&nv, 1, &config) == 0);
+	assert(config.tls_psk_hash == PSK_HASH_SHA256);
+
+	nv = (struct nv_pair){ "tls_psk_hash", "SHA384", NULL };
+	assert(tls_psk_hash_parser(&nv, 1, &config) == 0);
+	assert(config.tls_psk_hash == PSK_HASH_SHA384);
+
+	/* Invalid value rejected; the field keeps the last
+	 * accepted value */
+	nv = (struct nv_pair){ "tls_psk_hash", "sha512", NULL };
+	assert(tls_psk_hash_parser(&nv, 1, &config) == 1);
+	assert(config.tls_psk_hash == PSK_HASH_SHA384);
+}
+
 static void test_tls_auth_parser(void)
 {
 	struct daemon_conf config;
@@ -361,6 +389,7 @@ int main(void)
 #endif
 	test_legacy_tls_keywords_rejected();
 #ifdef HAVE_TLS
+	test_tls_psk_hash_parser();
 	test_tls_auth_parser();
 	test_tls_crypto_profile_parser();
 	test_tls_require_pqc_compat_alias();
