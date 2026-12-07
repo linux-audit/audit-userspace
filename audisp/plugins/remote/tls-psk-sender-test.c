@@ -62,6 +62,12 @@ static int parse_profile(const char *name)
  * matrix on builds lacking the requested groups.
  * Returns 1 when usable, 0 otherwise.
  */
+/* Set when the availability check succeeded only via the
+ * production-compatible fallback lists, so the matrix driver can
+ * distinguish "the profile's groups installed" from "this build is
+ * pre-PQC and fell back", the same way the collector reports it. */
+static int groups_fallback;
+
 static int groups_usable(int profile, const char *override)
 {
 	const char *groups = override ? override :
@@ -79,10 +85,12 @@ static int groups_usable(int profile, const char *override)
 		if (!override && profile == TLS_PROFILE_COMPATIBLE) {
 			/* production fallback order */
 			if (SSL_CTX_set1_groups_list(ctx,
-					"secp256r1:X25519") == 1 ||
+					"X25519:secp384r1") == 1 ||
 			    SSL_CTX_set1_groups_list(ctx,
-					"secp256r1") == 1)
+					"secp384r1") == 1) {
 				ok = 1;
+				groups_fallback = 1;
+			}
 		}
 	}
 	SSL_CTX_free(ctx);
@@ -138,6 +146,9 @@ int main(int argc, char *argv[])
 		fprintf(stderr, "sender: TLS context init failed\n");
 		return 1;
 	}
+
+	if (groups_fallback)
+		printf("GROUPS fallback\n");
 
 	/* Test-only legacy-sender simulation: stand in for a client
 	 * running an older audit release without hash-directed
@@ -223,6 +234,19 @@ int main(int argc, char *argv[])
 	if (rc == 1) {
 		printf("HANDSHAKE OK %s\n",
 		       SSL_CIPHER_get_name(SSL_get_current_cipher(ssl)));
+#ifdef HAVE_SSL_GROUP_TO_NAME
+		{
+			const char *group = SSL_group_to_name(ssl,
+					SSL_get_negotiated_group(ssl));
+
+			if (group != NULL)
+				printf("GROUP %s\n", group);
+			else
+				printf("GROUP unknown\n");
+		}
+#else
+		printf("GROUP unknown\n");
+#endif
 		SSL_shutdown(ssl);
 		rc = 0;
 	} else {

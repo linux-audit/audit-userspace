@@ -80,6 +80,8 @@ static int parse_profile(const char *name)
 	exit(2);
 }
 
+static int groups_fallback;
+
 /*
  * groups_usable - check whether the requested or profile-default
  * key exchange groups can be installed by this build
@@ -89,8 +91,11 @@ static int parse_profile(const char *name)
  * Mirrors production: the profile's group list must install, except
  * that the compatible profile falls back to classical groups when
  * its list is unavailable (pre-3.5 OpenSSL without the hybrids),
- * so the fallback lists count as usable too.  Used to skip rather
- * than fail the matrix on builds lacking the requested groups.
+ * so the fallback lists count as usable too.  Sets groups_fallback
+ * when the fallback branch is what succeeded, so the matrix driver
+ * knows a classical negotiated group is expected.  Used to skip
+ * rather than fail the matrix on builds lacking the requested
+ * groups.
  * Returns 1 when usable, 0 otherwise.
  */
 static int groups_usable(int profile, const char *override)
@@ -100,6 +105,7 @@ static int groups_usable(int profile, const char *override)
 	SSL_CTX *ctx;
 	int ok = 1;
 
+	groups_fallback = 0;
 	if (groups == NULL)
 		return 1;
 	ctx = SSL_CTX_new(TLS_server_method());
@@ -110,10 +116,12 @@ static int groups_usable(int profile, const char *override)
 		if (!override && profile == TLS_PROFILE_COMPATIBLE) {
 			/* production fallback order */
 			if (SSL_CTX_set1_groups_list(ctx,
-					"secp256r1:X25519") == 1 ||
+					"X25519:secp384r1") == 1 ||
 			    SSL_CTX_set1_groups_list(ctx,
-					"secp256r1") == 1)
+					"secp384r1") == 1) {
 				ok = 1;
+				groups_fallback = 1;
+			}
 		}
 	}
 	SSL_CTX_free(ctx);
@@ -246,6 +254,8 @@ int main(int argc, char *argv[])
 		printf("PORT %d\n", ntohs(addr.sin_port));
 	else
 		printf("PORT %d\n", port);
+	if (groups_fallback)
+		printf("GROUPS fallback\n");
 	fflush(stdout);
 
 	client_fd = accept(listen_fd, NULL, NULL);
@@ -264,6 +274,19 @@ int main(int argc, char *argv[])
 	if (rc == 1) {
 		printf("HANDSHAKE OK %s\n",
 		       SSL_CIPHER_get_name(SSL_get_current_cipher(ssl)));
+#ifdef HAVE_SSL_GROUP_TO_NAME
+		{
+			const char *group = SSL_group_to_name(ssl,
+					SSL_get_negotiated_group(ssl));
+
+			if (group != NULL)
+				printf("GROUP %s\n", group);
+			else
+				printf("GROUP unknown\n");
+		}
+#else
+		printf("GROUP unknown\n");
+#endif
 		SSL_shutdown(ssl);
 		rc = 0;
 	} else {

@@ -62,8 +62,13 @@ int autls_is_pqc_group(const char *name)
 	"TLS_CHACHA20_POLY1305_SHA256:" \
 	"TLS_AES_256_GCM_SHA384"
 
-/* Compatible key exchange groups -- includes PQC hybrid with fallback */
-#define AUTLS_COMPATIBLE_GROUPS	"X25519MLKEM768:X25519"
+/* Compatible key exchange groups -- PQC hybrids with a classical
+ * fallback.  The classical fallback is P-384 rather than X25519
+ * because X25519 is not available under the FIPS provider's
+ * property query, and SSL_CTX_set1_groups_list rejects the whole
+ * list when any group is missing; P-384 also matches the interim
+ * classical choice in current migration guidance. */
+#define AUTLS_COMPATIBLE_GROUPS	"X25519MLKEM768:SecP256r1MLKEM768:secp384r1"
 
 /* PQC-only hybrid groups -- no classical fallback, no pure ML-KEM */
 #define AUTLS_PQC_GROUPS \

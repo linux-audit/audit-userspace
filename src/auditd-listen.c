@@ -3013,10 +3013,19 @@ static int init_tls_server_context(struct daemon_conf *config)
 				goto err;
 			}
 			audit_msg(LOG_WARNING,
-				"PQC key exchange groups not "
-				"available, falling back to X25519");
+				"TLS key exchange groups '%s' not "
+				"available, falling back to classical "
+				"groups", key_exchange);
+			/* Try X25519 together with P-384 first so peers
+			 * running older audit releases on pre-3.5 OpenSSL
+			 * (X25519-only after their own fallback) can still
+			 * connect during a staggered upgrade.  X25519 is
+			 * unavailable under the FIPS provider, so retry
+			 * with P-384 alone. */
 			if (!SSL_CTX_set1_groups_list(tls_server_ctx,
-						      "X25519")) {
+						      "X25519:secp384r1") &&
+			    !SSL_CTX_set1_groups_list(tls_server_ctx,
+						      "secp384r1")) {
 				audit_msg(LOG_ERR,
 					"Unable to set any key "
 					"exchange groups");
