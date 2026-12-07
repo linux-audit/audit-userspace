@@ -116,3 +116,35 @@ ${top_builddir}/autls/libautls.la:
 	$(MAKE) $(AM_MAKEFLAGS) -C ${top_builddir}/autls libautls.la
 endif
 endif
+
+if ENABLE_LISTENER
+if ENABLE_TLS
+# Production-pair TLS PSK handshake matrix: real collector context
+# (auditd-listen.c) against the real sender (audisp-remote.c).
+noinst_PROGRAMS = tls_psk_collector_test
+tls_psk_collector_test_CFLAGS = ${AM_CFLAGS} -D_REENTRANT \
+	-fno-strict-aliasing -I${top_srcdir}/common \
+	-I${top_srcdir}/auparse -I${top_srcdir}/audisp \
+	-I${top_srcdir}/src/libev -I${top_srcdir}/autls \
+	$(OPENSSL_CFLAGS) -DAUDITD_LISTEN_TEST \
+	-DAUDITD_EXE=\"$(sbindir)/auditd\"
+tls_psk_collector_test_SOURCES = tls_psk_collector_test.c \
+	${top_srcdir}/src/auditd-children.c \
+	${top_srcdir}/src/auditd-event.c \
+	${top_srcdir}/src/auditd-log.c \
+	${top_srcdir}/src/auditd-reconfigure.c \
+	${top_srcdir}/src/auditd-config.c \
+	${top_srcdir}/src/auditd-sendmail.c \
+	${top_srcdir}/src/auditd-dispatch.c \
+	${top_srcdir}/src/auditd-listen.c
+tls_psk_collector_test_LDADD = ${top_builddir}/lib/libaudit.la \
+	${top_builddir}/auparse/libauparse.la \
+	${top_builddir}/audisp/libdisp.la \
+	${top_builddir}/src/libev/libev.la \
+	${top_builddir}/common/libaucommon.la \
+	${top_builddir}/autls/libautls.la \
+	-lpthread -lm $(gss_libs) $(LIBWRAP_LIBS)
+TESTS += tls_psk_matrix_test.sh
+dist_check_SCRIPTS += tls_psk_matrix_test.sh
+endif
+endif
