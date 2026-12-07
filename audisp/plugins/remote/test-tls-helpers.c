@@ -1319,6 +1319,44 @@ static void test_tls_external_psk_selection(void)
 	bio_test_client_key_len = 0;
 }
 
+/*
+ * test_autls_null_guards - attributes must not delete NULL checks
+ *
+ * GCC legally deletes an in-body NULL check on a parameter marked
+ * __nonnull, silently; that deleted the md guard of
+ * autls_find_tls13_cipher_strict once and segfaulted a CI lane.
+ * The functions below take legitimately-NULL arguments and their
+ * checks must survive optimization, so their declarations carry no
+ * nonnull attribute -- this pins it.  Compiled at the build's
+ * default -O2.
+ */
+static void test_autls_null_guards(void)
+{
+	SSL_CTX *ctx;
+	SSL *ssl;
+
+	printf("  autls NULL-guard survival (-O2)...\n");
+
+	ctx = SSL_CTX_new(TLS_client_method());
+	assert(ctx != NULL);
+	ssl = SSL_new(ctx);
+	assert(ssl != NULL);
+	/* The volatile reads defeat call-site UB elision: with a
+	 * re-added __nonnull, GCC would otherwise delete the whole
+	 * call (the argument provably violates the contract) and
+	 * the gate would silently pass. */
+	{
+		SSL *volatile vssl = NULL;
+		const EVP_MD *volatile vmd = NULL;
+
+		assert(autls_find_tls13_cipher_strict(ssl, vmd) == NULL);
+		assert(autls_find_tls13_cipher_strict(vssl, vmd) == NULL);
+		assert(autls_parse_psk_hash_nid(NULL, test_log) == -1);
+	}
+	SSL_free(ssl);
+	SSL_CTX_free(ctx);
+}
+
 static void test_tls_binder_cross_identity(void)
 {
 	struct autls_acl_table *t = NULL;
@@ -1454,6 +1492,7 @@ int main(void)
 	test_autls_acl_check();
 	test_autls_authorize_psk_identity();
 	test_autls_acl_per_identity_keys();
+	test_autls_null_guards();
 	test_autls_acl_binder_hash();
 	test_tls_external_psk_selection();
 	test_tls_binder_cross_identity();

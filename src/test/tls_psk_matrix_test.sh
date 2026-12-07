@@ -11,6 +11,12 @@
 # old-style PSK callback that activates OpenSSL's prefer_sha256
 # mitigation).
 #
+# Cases with TLS_TEST_LEGACY_ORDER set drive the sender with its
+# hash-directed ordering disabled, standing in for a client running
+# an older audit release, so the collector's binder-hash
+# enforcement stays covered against that sender shape even though
+# both test endpoints are fixed.
+#
 # Requires root: the PSK file must be root-owned mode 0400, exactly
 # as production enforces (autls_load_psk).  Skips otherwise.
 
@@ -66,28 +72,35 @@ passed=0
 failed=0
 skipped=0
 
-# run_case NAME C_PROFILE C_CIPHER C_GROUP S_PROFILE S_CIPHER S_GROUP EXPECT [S_PSK] ... [EXP_CIPHER] [EXP_GROUP] [EXP_MSG] [EXP_CIPHERS]
-# EXPECT is ok or fail; S_PSK defaults to the shared PSK.  Optional
-# per-case expectations: EXP_CIPHER is the negotiated cipher name an
-# ok case must land ("-" disables the check); EXP_GROUP the negotiated
-# key exchange group ("-" disables the check; "unknown" on the wire
-# downgrades the case to a skip, for builds that cannot name groups);
-# EXP_MSG is a string a failing handshake must leave in the collector
-# log (the application-visible rejection reason; never an OpenSSL
-# error string or alert number, those differ between OpenSSL
-# versions); EXP_CIPHERS is the effective TLS 1.3 ciphersuite list,
-# in order, that the collector context must report.  Either endpoint
-# exiting 77 (requested groups unavailable on this build) skips the
-# case.  Later parameters may be interleaved by later commits; the
-# case call sites name what they pass.
+# run_case NAME C_PROFILE C_CIPHER C_GROUP S_PROFILE S_CIPHER S_GROUP EXPECT [S_PSK] [LEGACY] [EXP_CIPHER] [EXP_GROUP] [EXP_MSG] [EXP_CIPHERS] [C_PSK_HASH] [C_ACL] [S_PSK_HASH]
+# EXPECT is ok or fail; S_PSK defaults to the shared PSK (pass ""
+# explicitly when using LEGACY); LEGACY=1 drives the sender with its
+# hash-directed filtering disabled (an older sender filtering
+# nothing); SKIPFALLBACK skips the case when
+# either endpoint reports "GROUPS fallback" (for staged-transition
+# cases whose expectation depends on the profile's own PQC groups
+# being offered, which pre-PQC builds cannot).  Optional per-case
+# expectations:
+
+# EXP_CIPHER is the negotiated cipher name an ok case must land
+# ("-" disables the check); EXP_GROUP the negotiated key exchange
+# group ("-" falls back to the hybrid-first rule that guards silent
+# PQC fallback; "unknown" on the wire downgrades the case to a skip,
+# for builds that cannot name groups); EXP_MSG is a string a failing
+# handshake must leave in the collector log (the application-visible
+# rejection reason; never an OpenSSL error string or alert number,
+# those differ between OpenSSL versions); EXP_CIPHERS is the
+# effective TLS 1.3 ciphersuite list, in order, that the collector
+# context must report.  Either endpoint exiting 77 (requested groups
+# unavailable on this build) skips the case.
 run_case()
 {
 	local name="$1" cprof="$2" cciph="$3" cgrp="$4"
 	local sprof="$5" sciph="$6" sgrp="$7" expect="$8"
-	local spsk="${9:-$TMPDIR/test.psk}"
+	local spsk="${9:-$TMPDIR/test.psk}" legacy="${10:-}"
 	local expciph="${11:--}" expgroup="${12:--}"
 	local expmsg="${13:-}" expciphers="${14:--}"
-	local cphash="${15:--}" cacl="${16:--}"
+	local cphash="${15:--}" cacl="${16:--}" sphash="${17:--}"
 	local cpid crc src
 
 	"$COLLECTOR" "$cprof" "$cciph" "$cgrp" "$TMPDIR/test.psk" \
@@ -119,8 +132,14 @@ run_case()
 		return
 	fi
 
-	timeout 30 "$SENDER" "$sprof" "$sciph" "$sgrp" "$spsk" \
-		"$IDENTITY" "$port" >"$TMPDIR/sender.log" 2>&1
+	if [ -n "$legacy" ]; then
+		TLS_TEST_LEGACY_ORDER=1 timeout 30 "$SENDER" "$sprof" \
+			"$sciph" "$sgrp" "$spsk" "$IDENTITY" "$port" \
+			"$sphash" >"$TMPDIR/sender.log" 2>&1
+	else
+		timeout 30 "$SENDER" "$sprof" "$sciph" "$sgrp" "$spsk" \
+			"$IDENTITY" "$port" "$sphash" >"$TMPDIR/sender.log" 2>&1
+	fi
 	src=$?
 
 	# The collector serves exactly one connection and exits; when
@@ -223,33 +242,53 @@ run_case system-collector-compatible-sender system - - compatible - - ok
 # the entire offer (regression coverage for pending derivation), so
 # the collector must be bound to SHA-384 for them to connect at all.
 run_case sender-sha384-only compatible - - compatible \
-	"TLS_AES_256_GCM_SHA384" - ok "" "" - - "" - sha384
+	"TLS_AES_256_GCM_SHA384" - ok "" "" - - "" - sha384 - sha384
 run_case sender-sha384-only-system system - - compatible \
-	"TLS_AES_256_GCM_SHA384" - ok "" "" - - "" - sha384
+	"TLS_AES_256_GCM_SHA384" - ok "" "" - - "" - sha384 - sha384
 run_case sender-sha384-only-pqc pqc - - compatible \
-	"TLS_AES_256_GCM_SHA384" - ok "" "" - - "" - sha384
+	"TLS_AES_256_GCM_SHA384" - ok "" "" - - "" - sha384 - sha384
 
-# Binder-hash enforcement.  OpenSSL fixes the pending cipher from
-# the client's offer before it parses the PSK extension, so when the
-# offer head hashes differently than the identity's bound hash the
-# collector rejects with the psk-hash-mismatch reason instead of
-# letting the library drop the PSK (whose error output differs
-# across OpenSSL versions).
-run_case system-system system - - system - - fail "" "" - - psk-hash-mismatch
+# The reviewer-required regression: a PSK bound to SHA-384 on both
+# ends actually negotiates TLS_AES_256_GCM_SHA384.  OpenSSL fixes
+# the negotiated cipher from the sender's offer before the server
+# parses the PSK extension, so the SHA-384-bound sender leads with
+# a SHA-384 suite; the ok-gate plus the SHA-384 cipher pin holds
+# both endpoints to the bound digest.  (Offer-side steering -- a
+# reordered multi-suite offer -- is pinned by sender-sha384-first:
+# without the partition its SHA-384-leading multi-suite offer
+# would trip the sender binary's offer self-check; with it,
+# the offer leads SHA-256 and the check passes.  The SHA-384-
+# bound sender side is single-suite in every case here, and the
+# the filter helper itself has no direct unit test.)
+run_case binder-384-both-sha256-led-list compatible \
+	"TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384" - compatible \
+	"TLS_AES_256_GCM_SHA384" - ok "" "" TLS_AES_256_GCM_SHA384 - "" - sha384 - sha384
+run_case binder-384-both-sha384-led-list compatible \
+	"TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256" - compatible \
+	"TLS_AES_256_GCM_SHA384" - ok "" "" TLS_AES_256_GCM_SHA384 - "" - sha384 - sha384
+
+# With the sender's hash-directed filtering added in this commit
+# (SHA-256-bound by default), a SHA-384-first configured offer
+# leads with a SHA-256 suite whose
+# digest matches the SHA-256 binder and the SHA-256 bound hash, so
+# these pairs complete again (the bare collector-side enforcement
+# tree rejects them, which is what the previous commit's copy of
+# these expectations pinned; their restoration here is this
+# commit's regression coverage).
+run_case system-system system - - system - - ok
 run_case sender-sha384-first compatible - - compatible \
-	"TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256" - fail "" "" - - psk-hash-mismatch
+	"TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256" - ok "" "" TLS_AES_128_GCM_SHA256
 run_case sender-sha384-first-system system - - system \
-	"TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256" - fail "" "" - - psk-hash-mismatch
+	"TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256" - ok "" "" TLS_AES_128_GCM_SHA256
 run_case collector-sha384-first-override-sha384-first-sender compatible \
 	"TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256" - compatible \
-	"TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256" - fail "" "" - - psk-hash-mismatch
+	"TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256" - ok "" "" TLS_AES_128_GCM_SHA256
 
-# A SHA-256-default sender against a SHA-384-bound identity, with
-# both hashes configured on both ends: rejected, reason in the log.
+# Binder-hash enforcement against offers the sender ordering
+# cannot rescue: a SHA-384-bound identity rejects the SHA-256
+# leading default offer, and a bound hash with no matching suite
+# configured rejects before any handshake can offer one.
 run_case enforcement-mixed-hash compatible - - compatible - - fail "" "" - - psk-hash-mismatch "" sha384
-
-# A SHA-384-bound identity with no SHA-384 suite configured can
-# never complete: rejected, reason in the log.
 run_case enforcement-no-sha384-suite compatible "TLS_AES_128_GCM_SHA256" - compatible - - fail "" "" - - psk-hash-mismatch "" sha384
 
 # The configured cipher order is honored exactly as written: with
@@ -267,8 +306,52 @@ run_case collector-sha384-first-override compatible \
 # the SHA-256 default.
 run_case acl-per-identity-key compatible - - compatible - - ok "$TMPDIR/host-a.key" "" - - "" - - "$TMPDIR/acl_one.key"
 run_case acl-per-identity-hash384 compatible - - compatible \
-	"TLS_AES_256_GCM_SHA384" - ok "$TMPDIR/host-b.key" "" TLS_AES_256_GCM_SHA384 - "" - - "$TMPDIR/acl_hash384.key"
+	"TLS_AES_256_GCM_SHA384" - ok "$TMPDIR/host-b.key" "" TLS_AES_256_GCM_SHA384 - "" - - "$TMPDIR/acl_hash384.key" sha384
 run_case acl-per-identity-hash384-mismatch compatible - - compatible - - fail "$TMPDIR/host-b.key" "" - - psk-hash-mismatch - - "$TMPDIR/acl_hash384.key"
+
+# Legacy senders: TLS_TEST_LEGACY_ORDER undoes the sender's
+# hash-directed ordering (the configured list re-applied verbatim),
+# standing in for an older sender that steers nothing.  Where that
+# leaves a SHA-384-led offer (explicit overrides, or a SHA-384-first
+# system policy), the binder-hash enforcement rejects it against the
+# SHA-256-bound identity with the reason in the log -- a stable,
+# greppable rejection instead of the library's silent,
+# version-dependent PSK drop.  Where the order already leads
+# SHA-256, the older sender shape connects unchanged, which is what
+# the documented migration relies on.
+run_case legacy-compatible-default compatible - - compatible - - ok "" 1 TLS_AES_128_GCM_SHA256
+run_case legacy-system-system system - - system \
+	"TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256:TLS_AES_128_CCM_SHA256" - fail "" 1 - - psk-hash-mismatch
+run_case legacy-sha384-first compatible - - compatible \
+	"TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256" - fail "" 1 - - psk-hash-mismatch
+run_case legacy-sha384-first-system system - - system \
+	"TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256" - fail "" 1 - - psk-hash-mismatch
+run_case legacy-collector-sha384-first-override compatible \
+	"TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256" - compatible - - ok "" 1 TLS_AES_128_GCM_SHA256
+# Staged X25519 -> P-384 transition.  The compatible profile no
+# longer offers bare X25519 once its PQC groups install, so a new
+# endpoint and a pre-upgrade peer share no group unless the older
+# endpoint stages tls_key_exchange = X25519:secp384r1 first.  Each
+# upgrade order negotiates P-384 (t1, t2); the unstaged pair cannot
+# connect (t3); and a staged endpoint keeps serving upgrades-era
+# peers over X25519 (t5), the half the documented migration
+# sequence depends on.  Cases whose expected group depends on the
+# profile's own groups SKIPFALLBACK, because pre-PQC builds fall
+# back to classical lists and invert those expectations.
+run_case t1-staged-sender-new-collector compatible - - compatible - X25519:secp384r1 ok "" "" - "P-384|secp384r1" "" - - - - 1
+run_case t2-new-sender-staged-collector compatible - X25519:secp384r1 compatible - - ok "" "" - "P-384|secp384r1" "" - - - - 1
+run_case t3-unstaged-old-peer-compatible compatible - - compatible - X25519 fail "" "" - - "" - - - - 1
+run_case t5-staged-collector-old-peer-x25519 compatible - X25519:secp384r1 compatible - X25519 ok "" "" - X25519 "" - - - -
+
+# ServerPreference regression: a collector that negotiates in its
+# own configured order (sha384-first override) with a SHA-256-bound
+# identity must still complete against a SHA-256-default sender,
+# because the sender only offers suites hashing its bound hash --
+# the collector's server preference cannot find a mismatching
+# suite to pick. The cacl slot carries the srvpref flag.
+run_case srvpref-sha384-first compatible \
+	"TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256" - compatible - - ok "" "" TLS_AES_128_GCM_SHA256 - "" - sha256 srvpref
+
 # Negative control: a different PSK must be rejected, so a passing
 # matrix cannot be passing vacuously.
 run_case wrong-psk compatible - - compatible - - fail "$TMPDIR/wrong.psk"
