@@ -230,3 +230,30 @@ const SSL_CIPHER *autls_find_tls13_cipher(SSL *ssl, const EVP_MD *md)
 	}
 	return fallback;
 }
+
+/*
+ * autls_find_tls13_cipher_for_pending - select a TLS 1.3 cipher
+ * matching the digest of the cipher OpenSSL has already selected
+ * for this connection
+ * @ssl: active SSL connection
+ *
+ * On the server side OpenSSL chooses the negotiated cipher from
+ * the client's offer before it parses the PSK extension, and it
+ * drops the PSK when the offered session's cipher digest does not
+ * match that cipher.  A session built from the pending cipher
+ * therefore carries the digest OpenSSL will compare against.
+ * OpenSSL only documents a non-NULL pending cipher for the ALPN
+ * callback; the NULL fallback below covers any callback ordering
+ * where the pending cipher is not set yet.
+ * Returns the selected cipher, or NULL if no TLS 1.3 cipher is
+ * configured.
+ */
+const SSL_CIPHER *autls_find_tls13_cipher_for_pending(SSL *ssl)
+{
+	const SSL_CIPHER *pending = SSL_get_pending_cipher(ssl);
+
+	if (pending == NULL)
+		return autls_find_tls13_cipher(ssl, NULL);
+	return autls_find_tls13_cipher(ssl,
+			SSL_CIPHER_get_handshake_digest(pending));
+}

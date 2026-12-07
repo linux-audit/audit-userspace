@@ -63,6 +63,8 @@ int autls_is_pqc_group(const char *name)
 	__attribute_pure__ __wur;
 const SSL_CIPHER *autls_find_tls13_cipher(SSL *ssl, const EVP_MD *md)
 	__nonnull((1)) __wur;
+const SSL_CIPHER *autls_find_tls13_cipher_for_pending(SSL *ssl)
+	__nonnull((1)) __wur;
 const char *autls_profile_ciphers(int profile)
 	__attribute_pure__ __wur;
 const char *autls_profile_groups(int profile)

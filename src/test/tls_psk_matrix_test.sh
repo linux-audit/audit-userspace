@@ -196,6 +196,12 @@ run_case pqc-default pqc - - pqc - - ok
 run_case sender-sha256-first compatible - - compatible \
 	"TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256" - ok
 run_case system-collector-compatible-sender system - - compatible - - ok
+run_case sender-sha384-only compatible - - compatible \
+	"TLS_AES_256_GCM_SHA384" - ok
+run_case sender-sha384-only-system system - - compatible \
+	"TLS_AES_256_GCM_SHA384" - ok
+run_case sender-sha384-only-pqc pqc - - compatible \
+	"TLS_AES_256_GCM_SHA384" - ok
 
 
 echo "tls_psk_matrix: $passed passed, $failed failed, $skipped skipped"
