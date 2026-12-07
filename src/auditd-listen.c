@@ -2801,7 +2801,7 @@ static int tls_psk_find_session_cb(SSL *ssl, const unsigned char *identity,
 		return 0;
 	}
 
-	cipher = autls_find_tls13_cipher(ssl, NULL);
+	cipher = autls_find_tls13_cipher_for_pending(ssl);
 	if (cipher == NULL) {
 		audit_msg(LOG_ERR,
 			"TLS PSK: no cipher matches PSK hash");
