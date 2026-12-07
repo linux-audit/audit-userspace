@@ -8,7 +8,12 @@
  * remote transport run production code.
  *
  * Usage: tls_psk_collector_test <profile> <cipher-override|-> \
- *           <group-override|-> <psk-file> <identity> <port>
+ *           <group-override|-> <psk-file> <identity> <port> \
+ *           [psk-hash] [acl-file|-]
+ *
+ * psk-hash (sha256 or sha384) sets the global tls_psk_hash ("-" or
+ * absent = the SHA-256 default); acl-file points at a
+ * tls_allowed_clients file for per-identity-key cases ("-" = none).
  *
  * Prints "PORT <n>" once listening (the actual port when <port> is 0).
  * Exit codes: 0 handshake completed, 1 handshake failed or context
@@ -124,9 +129,10 @@ int main(int argc, char *argv[])
 	int listen_fd, client_fd, port, profile;
 	int rc;
 
-	if (argc != 7) {
+	if (argc != 7 && argc != 9) {
 		fprintf(stderr, "usage: %s <profile> <cipher-override|-> "
-			"<group-override|-> <psk-file> <identity> <port>\n",
+			"<group-override|-> <psk-file> <identity> <port> "
+			"[psk-hash] [acl-file|-]\n",
 			argv[0]);
 		return 2;
 	}
@@ -153,7 +159,20 @@ int main(int argc, char *argv[])
 	conf.tls_key_exchange = group_override;
 	conf.tls_psk_file = argv[4];
 	conf.tls_psk_identity = argv[5];
+	conf.tls_psk_hash = PSK_HASH_SHA256;
 	conf.tls_allowed_clients = NULL;
+	if (argc == 9) {
+		if (strcasecmp(argv[7], "sha384") == 0)
+			conf.tls_psk_hash = PSK_HASH_SHA384;
+		else if (strcasecmp(argv[7], "sha256") != 0 &&
+			 strcmp(argv[7], "-") != 0) {
+			fprintf(stderr, "collector: bad psk-hash '%s'\n",
+				argv[7]);
+			return 2;
+		}
+		if (strcmp(argv[8], "-") != 0)
+			conf.tls_allowed_clients = argv[8];
+	}
 
 	if (auditd_tls_test_init_server_context(&conf) != 0) {
 		fprintf(stderr, "collector: TLS context init failed\n");

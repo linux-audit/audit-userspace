@@ -148,6 +148,10 @@ static unsigned int handshake_count = 0;
 static struct autls_acl_table *acl_table = NULL;
 static unsigned char *server_psk_key = NULL;
 static size_t server_psk_key_len = 0;
+/* Binder hash for PSKs authorized by the global tls_psk_file or
+ * shared-key ACL entries; per-identity hash= entries override it.
+ * The RFC 9846 s4.3.11 default is SHA-256. */
+static const EVP_MD *server_psk_hash = NULL;
 static char *expected_psk_identity = NULL;
 static int ssl_ex_idx_identity = -1;
 static int ssl_ex_idx_reason = -1;
@@ -2705,6 +2709,7 @@ static int tls_psk_find_session_cb(SSL *ssl, const unsigned char *identity,
 {
 	SSL_SESSION *s;
 	const SSL_CIPHER *cipher;
+	const EVP_MD *bound_hash = server_psk_hash;
 	const unsigned char *selected_key = NULL;
 	size_t selected_key_len = 0;
 	char safe_id[65];
@@ -2757,7 +2762,12 @@ static int tls_psk_find_session_cb(SSL *ssl, const unsigned char *identity,
 			return 0;
 		}
 
-		/* Mode-aware key selection */
+		/* Mode-aware key selection, and the binder hash bound
+		 * to that key: per-identity entries carry their own
+		 * hash= (defaulting to SHA-256, NOT the global
+		 * tls_psk_hash, which is ignored in per-identity
+		 * mode); shared-key and single-PSK modes use the
+		 * global option. */
 		if (acl_table->has_per_identity_keys) {
 			if (entry->psk_key == NULL ||
 			    entry->psk_key_len == 0) {
@@ -2771,9 +2781,12 @@ static int tls_psk_find_session_cb(SSL *ssl, const unsigned char *identity,
 			}
 			selected_key = entry->psk_key;
 			selected_key_len = entry->psk_key_len;
+			bound_hash = entry->hash ? entry->hash :
+				EVP_sha256();
 		} else {
 			selected_key = server_psk_key;
 			selected_key_len = server_psk_key_len;
+			bound_hash = server_psk_hash;
 		}
 	} else if (expected_psk_identity) {
 		if (identity_len != strlen(expected_psk_identity) ||
@@ -2799,6 +2812,43 @@ static int tls_psk_find_session_cb(SSL *ssl, const unsigned char *identity,
 			"configured");
 		set_psk_failure_reason(ssl, "no-authorization");
 		return 0;
+	}
+
+	/* Enforce the bound binder hash.  OpenSSL picks the pending
+	 * cipher from the client's offer before it parses the PSK
+	 * extension and silently drops a PSK whose session digest
+	 * differs, with error output that changes between OpenSSL
+	 * versions.  Compare the pending cipher's digest against the
+	 * identity's bound hash here and reject with an stable,
+	 * application-visible reason instead.  This also makes a
+	 * SHA-384-bound PSK refuse a SHA-256 negotiation outright
+	 * rather than silently completing at SHA-256. */
+	{
+		const SSL_CIPHER *pending = SSL_get_pending_cipher(ssl);
+
+		if (pending != NULL &&
+		    EVP_MD_type(SSL_CIPHER_get_handshake_digest(
+					pending)) !=
+		    EVP_MD_type(bound_hash)) {
+			sanitize_identity(identity, identity_len,
+					  safe_id, sizeof(safe_id));
+			audit_msg(LOG_ERR,
+				"TLS PSK identity '%s' rejected: "
+				"psk-hash-mismatch (identity bound "
+				"to %s but the pending cipher %s "
+				"hashes %s); check the sender's "
+				"tls_psk_hash and the cipher "
+				"suites it offers",
+				safe_id,
+				OBJ_nid2sn(EVP_MD_type(bound_hash)),
+				SSL_CIPHER_get_name(pending),
+				OBJ_nid2sn(EVP_MD_type(
+					SSL_CIPHER_get_handshake_digest(
+						pending))));
+			set_psk_failure_reason(ssl,
+					       "psk-hash-mismatch");
+			return 0;
+		}
 	}
 
 	cipher = autls_find_tls13_cipher_for_pending(ssl);
@@ -2934,6 +2984,12 @@ static int init_tls_server_context(struct daemon_conf *config)
 		}
 	}
 
+	/* One binder hash per PSK (RFC 9846 s4.3.11): the global
+	 * option authorizes the shared-key modes; per-identity hash=
+	 * entries override it per identity. */
+	server_psk_hash = config->tls_psk_hash == PSK_HASH_SHA384 ?
+		EVP_sha384() : EVP_sha256();
+
 	if (config->tls_crypto_profile == TLS_PROFILE_PQC &&
 	    config->tls_key_exchange)
 		audit_msg(LOG_WARNING,
@@ -3025,6 +3081,50 @@ static int init_tls_server_context(struct daemon_conf *config)
 				"tls_allowed_clients is "
 				"configured; tls_psk_identity "
 				"is ignored for authorization");
+	}
+
+	/* Binder-hash coverage: the effective suite list lives in the
+	 * context (the system profile has no config string), so the
+	 * check runs here, after the list and the ACL both exist.  A
+	 * configured hash with no matching suite can only fail per
+	 * connection, so say so at startup. */
+	if (acl_table && acl_table->has_per_identity_keys) {
+		const struct autls_acl_entry *e;
+
+		if (config->tls_psk_hash != PSK_HASH_SHA256)
+			audit_msg(LOG_NOTICE,
+				"tls_psk_hash is ignored in "
+				"per-identity key mode; use hash= "
+				"on the tls_allowed_clients "
+				"entries");
+		for (e = acl_table->entries; e; e = e->next) {
+			const EVP_MD *entry_hash = e->hash ? e->hash :
+				EVP_sha256();
+
+			if (!e->enabled)
+				continue;
+			if (!autls_ciphersuites_have_digest(
+					tls_server_ctx, entry_hash))
+				audit_msg(LOG_WARNING,
+					"tls_allowed_clients identity "
+					"'%s' is bound to %s but the "
+					"effective cipher list has no "
+					"%s suite; its connections "
+					"will be rejected",
+					e->identity,
+					OBJ_nid2sn(EVP_MD_type(
+							entry_hash)),
+					OBJ_nid2sn(EVP_MD_type(
+							entry_hash)));
+		}
+	} else if (!autls_ciphersuites_have_digest(tls_server_ctx,
+						   server_psk_hash)) {
+		audit_msg(LOG_WARNING,
+			"tls_psk_hash is %s but the effective cipher "
+			"list has no %s suite; PSK clients bound "
+			"to it will be rejected",
+			OBJ_nid2sn(EVP_MD_type(server_psk_hash)),
+			OBJ_nid2sn(EVP_MD_type(server_psk_hash)));
 	}
 
 	/* Step 4: Register PSK callback if any key material exists */
@@ -3456,6 +3556,42 @@ static void reload_tls_client_acl(const struct daemon_conf *nconf,
 		autls_acl_free(new_acl);
 		free((void *)nconf->tls_allowed_clients);
 		return;
+	}
+
+	/* Binder-hash tier coverage: the cipher list only changes on
+	 * restart, so a reloaded entry whose hash the frozen context
+	 * cannot serve would fail every one of its connections until
+	 * a restart that the reload itself cannot trigger.  Reject
+	 * and keep the current ACL instead. */
+	if (new_acl->has_per_identity_keys && tls_server_ctx != NULL) {
+		const struct autls_acl_entry *e;
+
+		for (e = new_acl->entries; e; e = e->next) {
+			const EVP_MD *entry_hash = e->hash ? e->hash :
+				EVP_sha256();
+
+			if (!e->enabled)
+				continue;
+			if (!autls_ciphersuites_have_digest(
+					tls_server_ctx, entry_hash)) {
+				audit_msg(LOG_ERR,
+					"Reloaded ACL binds identity "
+					"'%s' to %s but the effective "
+					"cipher list has no %s suite; "
+					"this needs a restart "
+					"(tls_cipher_suites); keeping "
+					"current ACL",
+					e->identity,
+					OBJ_nid2sn(EVP_MD_type(
+							entry_hash)),
+					OBJ_nid2sn(EVP_MD_type(
+							entry_hash)));
+				autls_acl_free(new_acl);
+				free((void *)nconf->
+					tls_allowed_clients);
+				return;
+			}
+		}
 	}
 
 	old_enabled = acl_table ? acl_table->enabled_count : 0;

@@ -64,6 +64,16 @@ static void acl_entry_free(struct autls_acl_entry *e)
  * collisions with free-form notes.  When any entry has a key= path,
  * all entries must have one (no mixing).
  *
+ * The optional hash= column binds that identity's PSK to one binder
+ * hash (sha256 or sha384, RFC 9846 s4.3.11).  It is only valid on
+ * key= entries: identities sharing the global tls_psk_file key
+ * cannot carry per-identity hashes (one PSK, one hash).  Entries
+ * without hash= default to SHA-256; when some (but not all) entries
+ * carry hash=, the loader warns and names the identities that
+ * silently default, so a partial migration is visible at load time
+ * instead of failing per-connection later.  No further tokens are
+ * accepted after a hash= column.
+ *
  * Blank lines and lines starting with # are ignored.
  * Status must be "enabled" or "disabled" (case-insensitive).
  * Identity is validated via autls_validate_psk_identity().
@@ -85,6 +95,7 @@ int autls_acl_load(const char *path, struct autls_acl_table **table,
 	char line[512];
 	int lineno = 0;
 	int key_count = 0;
+	int hash_count = 0;
 	int flags;
 
 	*table = NULL;
@@ -236,21 +247,13 @@ int autls_acl_load(const char *path, struct autls_acl_table **table,
 			goto err;
 		}
 
-		/* Check for optional per-identity key path */
+		/* Check for the optional per-identity key path and hash
+		 * column.  Grammar after status: [key=/path] [hash=name],
+		 * with free-form notes allowed instead -- but never after
+		 * key= or hash=. */
 		extra = strtok_r(NULL, " \t", &saveptr);
 		if (extra && strncmp(extra, "key=/", 5) == 0) {
 			const char *key_path = extra + 4;
-			char *trailing;
-
-			/* Reject trailing tokens after key= path */
-			trailing = strtok_r(NULL, " \t", &saveptr);
-			if (trailing) {
-				log_fn(LOG_ERR,
-					"%s:%d: unexpected token after "
-					"key= path", path, lineno);
-				acl_entry_free(entry);
-				goto err;
-			}
 
 			/* Check for duplicate key file paths */
 			for (dup = t->entries; dup; dup = dup->next) {
@@ -284,6 +287,59 @@ int autls_acl_load(const char *path, struct autls_acl_table **table,
 			}
 
 			key_count++;
+
+			/* At most one hash= may follow the key= path */
+			extra = strtok_r(NULL, " \t", &saveptr);
+			if (extra && strncmp(extra, "hash=", 5) == 0) {
+				const char *trailing;
+
+				int nid = autls_parse_psk_hash_nid(
+						extra + 5, log_fn);
+
+				if (nid < 0) {
+					log_fn(LOG_ERR,
+						"%s:%d: invalid hash= value",
+						path, lineno);
+					acl_entry_free(entry);
+					goto err;
+				}
+				entry->hash = EVP_get_digestbynid(nid);
+				if (entry->hash == NULL) {
+					log_fn(LOG_ERR,
+						"%s:%d: hash algorithm "
+						"unavailable on this build",
+						path, lineno);
+					acl_entry_free(entry);
+					goto err;
+				}
+				trailing = strtok_r(NULL, " \t",
+						      &saveptr);
+				if (trailing) {
+					log_fn(LOG_ERR,
+						"%s:%d: unexpected token "
+						"after hash=",
+						path, lineno);
+					acl_entry_free(entry);
+					goto err;
+				}
+				hash_count++;
+			} else if (extra) {
+				log_fn(LOG_ERR,
+					"%s:%d: unexpected token after "
+					"key= path", path, lineno);
+				acl_entry_free(entry);
+				goto err;
+			}
+		} else if (extra && strncmp(extra, "hash=", 5) == 0) {
+			/* hash= requires key=: identities sharing the
+			 * global tls_psk_file key cannot carry
+			 * per-identity hashes */
+			log_fn(LOG_ERR,
+				"%s:%d: hash= is only valid on entries "
+				"with a key= path (one PSK, one hash)",
+				path, lineno);
+			acl_entry_free(entry);
+			goto err;
 		}
 
 		/* Append to list */
@@ -309,6 +365,33 @@ int autls_acl_load(const char *path, struct autls_acl_table **table,
 			"all entries must have key= or none",
 			path, key_count, t->count);
 		goto err;
+	}
+	/* Warn on a partial hash= migration: entries without hash=
+	 * silently default to SHA-256, which would otherwise only
+	 * surface later as per-connection handshake failures. */
+	if (hash_count > 0 && hash_count != t->count) {
+		struct autls_acl_entry *e;
+		int defaulted = 0;
+
+		for (e = t->entries; e; e = e->next) {
+			if (e->hash == NULL && e->enabled)
+				defaulted++;
+		}
+		if (defaulted > 0) {
+			log_fn(LOG_WARNING,
+				"%s: %d enabled entr%s without hash= "
+				"defaults to SHA-256",
+				path, defaulted,
+				defaulted == 1 ? "y" : "ies");
+			for (e = t->entries; e; e = e->next) {
+				if (e->hash == NULL && e->enabled)
+					log_fn(LOG_WARNING,
+						"%s: identity '%s' has no "
+						"hash= and defaults "
+						"to SHA-256",
+						path, e->identity);
+			}
+		}
 	}
 	if (key_count > 0) {
 		struct autls_acl_entry *a, *b;

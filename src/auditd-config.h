@@ -49,6 +49,7 @@ typedef enum { T_TCP, T_TLS, T_KRB5, T_LABELED } transport_t;
 typedef enum { TLS_AUTH_PSK } tls_auth_t;
 typedef enum { TLS_PROFILE_COMPATIBLE, TLS_PROFILE_SYSTEM,
 		TLS_PROFILE_PQC } tls_crypto_profile_t;
+typedef enum { PSK_HASH_SHA256, PSK_HASH_SHA384 } tls_psk_hash_t;
 #endif
 
 struct daemon_conf
@@ -105,6 +106,7 @@ struct daemon_conf
 	int tls_require_pqc;
 	tls_auth_t tls_auth;
 	tls_crypto_profile_t tls_crypto_profile;
+	tls_psk_hash_t tls_psk_hash;
 	const char *tls_allowed_clients;
 #endif
 	int distribute_network_events;

@@ -20,6 +20,7 @@
 #include "config.h"
 #include <stdio.h>
 #include <string.h>
+#include <syslog.h>
 #include <openssl/ssl.h>
 #include "autls.h"
 
@@ -256,4 +257,124 @@ const SSL_CIPHER *autls_find_tls13_cipher_for_pending(SSL *ssl)
 		return autls_find_tls13_cipher(ssl, NULL);
 	return autls_find_tls13_cipher(ssl,
 			SSL_CIPHER_get_handshake_digest(pending));
+}
+
+/*
+ * autls_parse_psk_hash_nid - parse a PSK binder hash name
+ * @name: hash name string (sha256 or sha384, case-insensitive)
+ * @log_fn: logging callback for error reporting
+ *
+ * TLS 1.3 external PSKs carry exactly one hash (RFC 9846 s4.3.11);
+ * SHA-256 is the default when unspecified and SHA-384 is the only
+ * other hash TLS 1.3 cipher suites use.  Returns an NID (NID_sha256
+ * or NID_sha384) rather than an EVP_MD so callers that do not link
+ * libcrypto (the config parsers' value checks) can share the
+ * accepted-value semantics -- the auditd and audisp-remote parsers
+ * accept exactly these two names, and the testbench pins that.
+ * Returns the NID, or -1 when the name is unknown.
+ */
+int autls_parse_psk_hash_nid(const char *name, autls_log_fn log_fn)
+{
+	if (name == NULL)
+		return -1;
+	if (strcasecmp(name, "sha256") == 0)
+		return NID_sha256;
+	if (strcasecmp(name, "sha384") == 0)
+		return NID_sha384;
+	log_fn(LOG_ERR, "unknown PSK hash '%s'; must be sha256 or sha384",
+	       name);
+	return -1;
+}
+
+/*
+ * autls_ciphersuites_have_digest - check the live context for a
+ * ciphersuite matching a binder hash
+ * @ctx: live SSL_CTX whose effective cipher list to inspect
+ * @md: required binder hash
+ *
+ * Queries the context's effective list, so profiles that defer to
+ * the system crypto policy are covered: their list only exists
+ * inside the context.  A suite present anywhere in the list counts
+ * (which suites are offered, and in which order, is the peer's
+ * choice).
+ * Returns 1 when at least one TLS 1.3 suite with the required
+ * handshake digest is configured, 0 otherwise.
+ */
+int autls_ciphersuites_have_digest(const SSL_CTX *ctx, const EVP_MD *md)
+{
+	STACK_OF(SSL_CIPHER) *ciphers;
+	int i;
+
+	if (ctx == NULL || md == NULL)
+		return 0;
+	ciphers = SSL_CTX_get_ciphers((SSL_CTX *)ctx);
+	if (ciphers == NULL)
+		return 0;
+	for (i = 0; i < sk_SSL_CIPHER_num(ciphers); i++) {
+		const SSL_CIPHER *c = sk_SSL_CIPHER_value(ciphers, i);
+		const char *ver = SSL_CIPHER_get_version(c);
+
+		if (ver == NULL || strcmp(ver, "TLSv1.3") != 0)
+			continue;
+		if (EVP_MD_type(SSL_CIPHER_get_handshake_digest(c))
+		    == EVP_MD_type(md))
+			return 1;
+	}
+	return 0;
+}
+
+/*
+ * autls_reorder_ciphersuites_sha256_first - reorder the context's
+ * effective TLS 1.3 ciphersuites so SHA-256 suites come first
+ * @ctx: SSL_CTX whose cipher list to adjust
+ *
+ * For TLS 1.3 external PSKs the binder digest must match the
+ * negotiated cipher's digest, and PSK clients build SHA-256 binders
+ * by default.  Reads the context's effective cipher list, keeps only
+ * the TLS 1.3 suites, and re-applies them with SHA-256-digest suits
+ * first, relative order preserved within each digest group.  The
+ * allowed set of suites never changes, only the preference order.
+ * Returns 0 on success, -1 on error (the context is left unchanged).
+ */
+int autls_reorder_ciphersuites_sha256_first(SSL_CTX *ctx)
+{
+	STACK_OF(SSL_CIPHER) *ciphers;
+	char buf[512];
+	size_t used = 0;
+	int i, pass;
+
+	ciphers = SSL_CTX_get_ciphers(ctx);
+	if (ciphers == NULL)
+		return -1;
+
+	/* Pass 0 collects SHA-256 suites, pass 1 the rest. */
+	for (pass = 0; pass < 2; pass++) {
+		for (i = 0; i < sk_SSL_CIPHER_num(ciphers); i++) {
+			const SSL_CIPHER *c =
+				sk_SSL_CIPHER_value(ciphers, i);
+			const char *ver, *name;
+			int sha256;
+
+			ver = SSL_CIPHER_get_version(c);
+			if (!ver || strcmp(ver, "TLSv1.3") != 0)
+				continue;
+			sha256 = EVP_MD_type(
+				SSL_CIPHER_get_handshake_digest(c))
+				== EVP_MD_type(EVP_sha256());
+			if (sha256 != (pass == 0))
+				continue;
+			name = SSL_CIPHER_get_name(c);
+			if (used > 0 && used + 1 < sizeof(buf))
+				buf[used++] = ':';
+			if (used + strlen(name) >= sizeof(buf))
+				return -1;
+			memcpy(buf + used, name, strlen(name));
+			used += strlen(name);
+		}
+	}
+	if (used == 0)
+		return -1;
+	buf[used] = '\0';
+
+	return SSL_CTX_set_ciphersuites(ctx, buf) == 1 ? 0 : -1;
 }
