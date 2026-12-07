@@ -203,8 +203,8 @@ int autls_format_crypto_key_destroy(char *buf, size_t buflen,
  *
  * For TLS 1.3 external PSKs, the cipher determines the binder hash.
  * Both endpoints must use the same hash or the handshake fails.
- * RFC 8446 Section 4.2.11 specifies SHA-256 as the default for
- * externally established PSKs.
+ * RFC 9846 Section 4.3.11 specifies SHA-256 as the default for
+ * externally established PSKs (one hash per PSK).
  *
  * When @md is non-NULL (client callback hint), returns a cipher
  * whose handshake digest matches @md. When @md is NULL, defaults
@@ -222,7 +222,7 @@ const SSL_CIPHER *autls_find_tls13_cipher(SSL *ssl, const EVP_MD *md)
 	if (ciphers == NULL)
 		return NULL;
 
-	/* Default to SHA-256 per RFC 8446 for external PSKs */
+	/* Default to SHA-256 per RFC 9846 s4.3.11 for external PSKs */
 	target = md ? md : EVP_sha256();
 
 	for (i = 0; i < sk_SSL_CIPHER_num(ciphers); i++) {
