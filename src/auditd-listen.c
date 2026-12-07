@@ -3062,6 +3062,35 @@ err:
 	clear_tls_server_context();
 	return -1;
 }
+
+#ifdef AUDITD_LISTEN_TEST
+/*
+ * auditd_tls_test_init_server_context - initialize the listener TLS
+ * context for unit tests
+ * @config: daemon configuration with TLS settings
+ *
+ * Direct wrapper around init_tls_server_context so tests can drive
+ * the production collector PSK callback and context setup without
+ * the libev listener machinery.
+ * Returns 0 on success, -1 on error.
+ */
+int auditd_tls_test_init_server_context(struct daemon_conf *config)
+{
+	return init_tls_server_context(config);
+}
+
+/*
+ * auditd_tls_test_get_server_ctx - fetch the listener TLS context
+ *
+ * Returns the SSL_CTX created by a successful
+ * auditd_tls_test_init_server_context call, or NULL when no
+ * context is initialized.
+ */
+SSL_CTX *auditd_tls_test_get_server_ctx(void)
+{
+	return tls_server_ctx;
+}
+#endif
 #endif /* HAVE_TLS */
 
 int auditd_tcp_listen_init(struct ev_loop *loop, struct daemon_conf *config)
