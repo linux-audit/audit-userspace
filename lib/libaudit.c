@@ -1982,8 +1982,13 @@ int audit_rule_fieldpair_data(struct audit_rule_data **rulep, char *pair,
 					strtol(v, NULL, 0);
 			else if (strcmp(v, "unset") == 0)
 				rule->values[rule->field_count] = 4294967295;
+			else
+				return -EAU_FIELDVALNUM;
 			break;
 		case AUDIT_SADDR_FAM:
+			// The value is an address family number, not a name
+			if (!isdigit((unsigned char)*(v)))
+				return -EAU_FIELDVALNUM;
 			rule->values[rule->field_count] = strtoul(v, NULL, 0);
 			if (rule->values[rule->field_count] >= AF_MAX)
 				return -EAU_FIELDVALTOOBIG;
