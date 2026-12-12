@@ -33,7 +33,7 @@ page_list=$(mktemp "${TMPDIR:-/tmp}/audit-manpages.XXXXXX") || exit 1
 trap 'rm -f "$page_list"' EXIT HUP INT TERM
 
 find "$top_srcdir" \
-	-type d \( -name .git -o -name .libs -o -name autom4te.cache \) \
+	-type d \( -name .git -o -name .libs -o -name autom4te.cache -o -name .pc \) \
 	-prune -o -type f -name '*.[1-9]' -print > "$page_list" || exit 1
 if test "$top_builddir" != "$top_srcdir"; then
 	find "$top_builddir" \
