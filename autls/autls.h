@@ -63,6 +63,24 @@ int autls_is_pqc_group(const char *name)
 	__attribute_pure__ __wur;
 const SSL_CIPHER *autls_find_tls13_cipher(SSL *ssl, const EVP_MD *md)
 	__nonnull((1)) __wur;
+const SSL_CIPHER *autls_find_tls13_cipher_for_pending(SSL *ssl)
+	__nonnull((1)) __wur;
+/* The in-body NULL checks of these declarations are
+ * load-bearing: __nonnull lets the compiler delete them (the
+ * deleted autls_find_tls13_cipher_strict guard segfaulted a CI
+ * lane), so they carry no attribute. */
+int autls_parse_psk_hash_nid(const char *name, autls_log_fn log_fn)
+	__wur;
+int autls_ciphersuites_have_digest(const SSL_CTX *ctx, const EVP_MD *md)
+	__wur;
+/* md may be NULL (an unconfigured PSK context): returns NULL
+ * rather than crashing -- do NOT mark md __nonnull, the in-body
+ * NULL check is load-bearing and __nonnull lets the compiler
+ * delete it. */
+const SSL_CIPHER *autls_find_tls13_cipher_strict(SSL *ssl, const EVP_MD *md)
+	__wur;
+int autls_filter_ciphersuites_digest(SSL_CTX *ctx, const EVP_MD *md)
+	__wur;
 const char *autls_profile_ciphers(int profile)
 	__attribute_pure__ __wur;
 const char *autls_profile_groups(int profile)
@@ -90,6 +108,7 @@ struct autls_acl_entry {
 	unsigned char *psk_key;
 	size_t psk_key_len;
 	char *key_file;
+	const EVP_MD *hash;	/* binder hash; NULL = default SHA-256 */
 	struct autls_acl_entry *next;
 };
 

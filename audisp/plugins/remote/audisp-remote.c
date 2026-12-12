@@ -1193,6 +1193,9 @@ error1:
 
 /* PSK callback data for TLS 1.3 */
 static unsigned char *psk_key = NULL;
+/* Binder hash this sender's PSK is bound to (RFC 9846 s4.3.11:
+ * one hash per external PSK, SHA-256 by default). */
+static const EVP_MD *psk_bound_hash = NULL;
 static size_t psk_key_len = 0;
 static char psk_identity_buf[256];
 
@@ -1214,6 +1217,7 @@ static int tls_psk_use_session_cb(SSL *ssl, const EVP_MD *md,
 {
 	SSL_SESSION *s;
 	const SSL_CIPHER *cipher;
+	const EVP_MD *bound;
 	const char *identity;
 
 	if (psk_key == NULL || psk_key_len == 0)
@@ -1221,9 +1225,36 @@ static int tls_psk_use_session_cb(SSL *ssl, const EVP_MD *md,
 
 	identity = psk_identity_buf;
 
-	cipher = autls_find_tls13_cipher(ssl, md);
+	/* Strict binder construction: the session cipher must carry
+	 * exactly the bound hash.  An unset hash means "not
+	 * specified", which is RFC 9846 s4.3.11's SHA-256 default,
+	 * the same rule the config parsers and the ACL loader
+	 * apply; it also covers contexts built outside
+	 * init_tls_context() (embedding tests, other consumers).
+	 * The first (md == NULL) call must not fall back to a
+	 * mismatching suite -- that would build a binder for a hash
+	 * the collector's identity is not bound to, a silent hash
+	 * substitution.  The md != NULL call is the post-
+	 * HelloRetryRequest re-offer with the cipher the server
+	 * picked; honoring a different digest there would silently
+	 * rebind the PSK mid-handshake. */
+	bound = psk_bound_hash != NULL ? psk_bound_hash : EVP_sha256();
+	if (md != NULL && EVP_MD_type(md) != EVP_MD_type(bound)) {
+		syslog(LOG_ERR,
+			"Server re-keyed the handshake to a %s suite; "
+			"refusing to substitute the configured %s PSK "
+			"binder hash",
+			OBJ_nid2sn(EVP_MD_type(md)),
+			OBJ_nid2sn(EVP_MD_type(bound)));
+		return 0;
+	}
+	cipher = autls_find_tls13_cipher_strict(ssl, bound);
 	if (cipher == NULL) {
-		syslog(LOG_ERR, "Unable to find suitable TLS 1.3 cipher");
+		syslog(LOG_ERR,
+			"No configured TLS 1.3 suite hashes %s; cannot "
+			"build the %s PSK binder",
+			OBJ_nid2sn(EVP_MD_type(bound)),
+			OBJ_nid2sn(EVP_MD_type(bound)));
 		return 0;
 	}
 
@@ -1298,6 +1329,24 @@ static int init_tls_context(void)
 		}
 	}
 
+	psk_bound_hash = config.tls_psk_hash == PSK_HASH_SHA384 ?
+		EVP_sha384() : EVP_sha256();
+	/* Offer only suites hashing the bound binder hash: OpenSSL
+	 * picks the negotiated cipher from this ClientHello before
+	 * the server parses the PSK extension, and a server-
+	 * preference collector whose own list leads a different
+	 * hash can otherwise pick a mismatching suite from the
+	 * offer tail. Filtering removes every suite that could
+	 * mismatch, from any preference order, while keeping the
+	 * configured order among the suites that remain. */
+	if (autls_filter_ciphersuites_digest(tls_ctx, psk_bound_hash)) {
+		syslog(LOG_ERR,
+			"no TLS 1.3 suite in the effective cipher list "
+			"hashes %s; cannot offer a PSK binder",
+			OBJ_nid2sn(EVP_MD_type(psk_bound_hash)));
+		goto err;
+	}
+
 	if (config.tls_crypto_profile == TLS_PROFILE_PQC &&
 	    config.tls_key_exchange)
 		syslog(LOG_WARNING,
@@ -1321,10 +1370,19 @@ static int init_tls_context(void)
 				goto err;
 			}
 			syslog(LOG_WARNING,
-				"PQC key exchange groups not "
-				"available, falling back to X25519");
+				"TLS key exchange groups '%s' not "
+				"available, falling back to classical "
+				"groups", key_exchange);
+			/* Try X25519 together with P-384 first so peers
+			 * running older audit releases on pre-3.5 OpenSSL
+			 * (X25519-only after their own fallback) can still
+			 * connect during a staggered upgrade.  X25519 is
+			 * unavailable under the FIPS provider, so retry
+			 * with P-384 alone. */
 			if (!SSL_CTX_set1_groups_list(tls_ctx,
-						      "X25519")) {
+						      "X25519:secp384r1") &&
+			    !SSL_CTX_set1_groups_list(tls_ctx,
+						      "secp384r1")) {
 				syslog(LOG_ERR,
 					"Unable to set any key "
 					"exchange groups");

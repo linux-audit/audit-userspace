@@ -1164,6 +1164,135 @@ out:
  *
  * Returns: None.
  */
+
+/*
+ * test_autls_acl_binder_hash - binder hash= column parsing
+ *
+ * Pins the hash= grammar the collector enforces: valid on key=
+ * entries only, one optional token after the key= path, no trailing
+ * tokens after it, defaults silently well-defined per entry (with a
+ * load-time warning on partial migrations, not asserted here).
+ */
+static void test_autls_acl_binder_hash(void)
+{
+	struct autls_acl_table *t = NULL;
+	char path[512];
+	char key_a[512];
+	char key_b[512];
+
+	printf("  autls_acl binder hash...\n");
+
+	snprintf(key_a, sizeof(key_a), "%s/hash-a.key", tmpdir);
+	snprintf(key_b, sizeof(key_b), "%s/hash-b.key", tmpdir);
+	write_file(key_a,
+		"0102030405060708090a0b0c0d0e0f10"
+		"1112131415161718191a1b1c1d1e1f20\n");
+	write_file(key_b,
+		"2122232425262728292a2b2c2d2e2f30"
+		"3132333435363738393a3b3c3d3e3f40\n");
+	chmod(key_a, 0400);
+	chmod(key_b, 0400);
+
+	/* hash=sha384 binds the entry */
+	snprintf(path, sizeof(path), "%s/acl-hash384", tmpdir);
+	{
+		char line[600];
+		snprintf(line, sizeof(line),
+			 "host-1 enabled key=%s hash=sha384\n", key_a);
+		write_file(path, line);
+	}
+	chmod(path, 0600);
+	if (getuid() == 0) {
+		assert(autls_acl_load(path, &t, test_log) == 0);
+		assert(t->count == 1);
+		assert(EVP_MD_type(t->entries->hash)
+		    == EVP_MD_type(EVP_sha384()));
+		autls_acl_free(t);
+		t = NULL;
+	}
+	unlink(path);
+
+	/* hash=sha256 binds explicitly to the default */
+	snprintf(path, sizeof(path), "%s/acl-hash256", tmpdir);
+	{
+		char line[600];
+		snprintf(line, sizeof(line),
+			 "host-1 enabled key=%s hash=SHA256\n", key_a);
+		write_file(path, line);
+	}
+	chmod(path, 0600);
+	if (getuid() == 0) {
+		assert(autls_acl_load(path, &t, test_log) == 0);
+		assert(EVP_MD_type(t->entries->hash)
+		    == EVP_MD_type(EVP_sha256()));
+		autls_acl_free(t);
+		t = NULL;
+	}
+	unlink(path);
+
+	/* unknown value rejected */
+	snprintf(path, sizeof(path), "%s/acl-hashbad", tmpdir);
+	{
+		char line[600];
+		snprintf(line, sizeof(line),
+			 "host-1 enabled key=%s hash=sha999\n", key_a);
+		write_file(path, line);
+	}
+	chmod(path, 0600);
+	if (getuid() == 0)
+		assert(autls_acl_load(path, &t, test_log) == -1);
+	unlink(path);
+
+	/* trailing token after hash= rejected */
+	snprintf(path, sizeof(path), "%s/acl-hashleft", tmpdir);
+	{
+		char line[600];
+		snprintf(line, sizeof(line),
+			 "host-1 enabled key=%s hash=sha256 leftover\n",
+			 key_a);
+		write_file(path, line);
+	}
+	chmod(path, 0600);
+	if (getuid() == 0)
+		assert(autls_acl_load(path, &t, test_log) == -1);
+	unlink(path);
+
+	/* hash= without key= rejected: identities sharing the global
+	 * key cannot carry per-identity hashes */
+	snprintf(path, sizeof(path), "%s/acl-hashnokey", tmpdir);
+	write_file(path, "host-1 enabled hash=sha384\n");
+	chmod(path, 0600);
+	if (getuid() == 0)
+		assert(autls_acl_load(path, &t, test_log) == -1);
+	unlink(path);
+
+	/* partial hash= migration loads, the bare entry defaults */
+	snprintf(path, sizeof(path), "%s/acl-hashpartial", tmpdir);
+	{
+		char line[1200];
+		snprintf(line, sizeof(line),
+			 "host-1 enabled key=%s hash=sha384\n"
+			 "host-2 enabled key=%s\n", key_a, key_b);
+		write_file(path, line);
+	}
+	chmod(path, 0600);
+	if (getuid() == 0) {
+		assert(autls_acl_load(path, &t, test_log) == 0);
+		assert(t->count == 2);
+		assert(t->entries->hash != NULL);
+		assert(EVP_MD_type(t->entries->hash)
+		    == EVP_MD_type(EVP_sha384()));
+		assert(t->entries->next->hash == NULL);
+		autls_acl_free(t);
+		t = NULL;
+	}
+	unlink(path);
+
+	unlink(key_a);
+	unlink(key_b);
+}
+
+
 static void test_tls_external_psk_selection(void)
 {
 	unsigned char key[32] = { 1 };
@@ -1188,6 +1317,44 @@ static void test_tls_external_psk_selection(void)
 	bio_test_client_identity = NULL;
 	bio_test_client_key = NULL;
 	bio_test_client_key_len = 0;
+}
+
+/*
+ * test_autls_null_guards - attributes must not delete NULL checks
+ *
+ * GCC legally deletes an in-body NULL check on a parameter marked
+ * __nonnull, silently; that deleted the md guard of
+ * autls_find_tls13_cipher_strict once and segfaulted a CI lane.
+ * The functions below take legitimately-NULL arguments and their
+ * checks must survive optimization, so their declarations carry no
+ * nonnull attribute -- this pins it.  Compiled at the build's
+ * default -O2.
+ */
+static void test_autls_null_guards(void)
+{
+	SSL_CTX *ctx;
+	SSL *ssl;
+
+	printf("  autls NULL-guard survival (-O2)...\n");
+
+	ctx = SSL_CTX_new(TLS_client_method());
+	assert(ctx != NULL);
+	ssl = SSL_new(ctx);
+	assert(ssl != NULL);
+	/* The volatile reads defeat call-site UB elision: with a
+	 * re-added __nonnull, GCC would otherwise delete the whole
+	 * call (the argument provably violates the contract) and
+	 * the gate would silently pass. */
+	{
+		SSL *volatile vssl = NULL;
+		const EVP_MD *volatile vmd = NULL;
+
+		assert(autls_find_tls13_cipher_strict(ssl, vmd) == NULL);
+		assert(autls_find_tls13_cipher_strict(vssl, vmd) == NULL);
+		assert(autls_parse_psk_hash_nid(NULL, test_log) == -1);
+	}
+	SSL_free(ssl);
+	SSL_CTX_free(ctx);
 }
 
 static void test_tls_binder_cross_identity(void)
@@ -1325,8 +1492,20 @@ int main(void)
 	test_autls_acl_check();
 	test_autls_authorize_psk_identity();
 	test_autls_acl_per_identity_keys();
+	test_autls_null_guards();
+	test_autls_acl_binder_hash();
 	test_tls_external_psk_selection();
 	test_tls_binder_cross_identity();
+	if (getuid() != 0) {
+		/* The ACL and PSK-loader assertions are root-gated
+		 * (production enforces root-owned key files, a
+		 * property that precedes parsing); skip visibly
+		 * instead of reporting a green run that exercised
+		 * none of them. */
+		printf("test-tls-helpers: not root; ACL and key-file "
+		       "assertions skipped; SKIP\n");
+		return 77;
+	}
 	printf("All TLS helper tests passed.\n");
 	return 0;
 }

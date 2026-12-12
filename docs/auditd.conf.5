@@ -377,10 +377,9 @@ is supported (pre-shared key authentication). The default is
 Selects the cryptographic profile for TLS. Valid values are
 .IR compatible ", " system ", and " pqc .
 .I compatible
-uses robust classical TLS 1.3 PSK with opportunistic PQC hybrid key exchange.
+uses robust classical TLS 1.3 PSK with opportunistic PQC hybrid key exchange. This profile works on FIPS-enabled hosts.
 .I system
-defers all cipher and group selection to the system crypto policy. For FIPS
-deployments, configure the host for FIPS mode and use this profile.
+defers all cipher and group selection to the system crypto policy. This profile also works on FIPS-enabled hosts.
 .I pqc
 requires post-quantum hybrid key exchange and rejects connections that negotiate a classical-only group. The default is
 .IR compatible .
@@ -422,7 +421,15 @@ prefix is recognized only when followed by
 host-prod        enabled   key=/etc/audit/psk/host-prod.key
 host-retired     disabled  key=/etc/audit/psk/host-retired.key
 .fi
-In per-identity key mode, tls_psk_file is optional. Clients must be provisioned with their own per-identity key file, not a shared key.
+In per-identity key mode, tls_psk_file is optional. Clients must be provisioned with their own per-identity key file, not a shared key. Entries also accept an optional
+.B hash=
+column binding that identity's PSK to one binder hash (RFC 9846, Section 4.3.11; values sha256 and sha384, default sha256):
+.RS
+.nf
+host-prod   enabled   key=/etc/audit/psk/host-prod.key hash=sha384
+.fi
+.RE
+hash= is only valid on key= entries -- identities sharing the global tls_psk_file key cannot carry per-identity hashes (one PSK, one hash). Nothing may follow a hash= token, and unknown values fail the load. When some (but not all) entries carry hash=, the loader logs a warning naming the identities that silently default to SHA-256. A SIGHUP reload that binds an identity to a hash the effective cipher list cannot serve is rejected and keeps the current ACL, because the cipher list itself can only change on restart.
 .RE
 .PP
 .RS
@@ -433,11 +440,35 @@ When this option is set, it is the sole authorization source for PSK connections
 On SIGHUP ACL reload, connected clients whose identity is disabled or absent in the new ACL are disconnected immediately. AUDIT_DAEMON_CLOSE and AUDIT_CRYPTO_KEY_USER audit records are emitted for each evicted client.
 .RE
 .TP
+.I tls_psk_hash
+Binder hash for PSKs authorized by the shared-key modes: the global
+.I tls_psk_file
+key, with or without key-less
+.I tls_allowed_clients
+entries. Values are
+.IR sha256 " and " sha384 ,
+case-insensitive; the default is
+.IR sha256 ,
+which RFC 9846, Section 4.3.11 defines as the default hash for externally established PSKs (one hash per PSK; SHA-384 is the only other hash TLS 1.3 cipher suites use). A client whose offer leads with a suite hashing differently than the bound hash is rejected with a logged psk-hash-mismatch reason naming the identity and both hashes. In per-identity key mode this option is ignored (with a startup notice); use the per-entry
+.I hash=
+column on
+.I tls_allowed_clients
+instead. A warning is logged at startup when the effective cipher list contains no suite matching the configured hash, since such clients cannot connect. A deployment that was relying on a SHA-384-only suite list on a remote sender must set tls_psk_hash to sha384 on that endpoint when upgrading: the strict binder construction makes the sha384 suites unusable for a SHA-256-default PSK, and the sender's startup fails with an error naming the mismatch.
+.TP
 .I tls_cipher_suites
-Colon-separated list of TLS 1.3 cipher suites. Overrides the profile default. The default is "TLS_AES_128_GCM_SHA256:\:TLS_CHACHA20_POLY1305_SHA256:\:TLS_AES_256_GCM_SHA384".
+Colon-separated list of TLS 1.3 cipher suites. Overrides the profile default. The default is "TLS_AES_128_GCM_SHA256:\:TLS_CHACHA20_POLY1305_SHA256:\:TLS_AES_256_GCM_SHA384". The collector applies this list exactly as written: it never reorders it and negotiates in the client's offer order. TLS 1.3 external PSK binders must match the negotiated cipher's hash (RFC 9846, Section 4.3.11), so each PSK is bound to one hash via tls_psk_hash (or the per-identity hash= column) and a client whose offer leads with a different hash is rejected with a logged psk-hash-mismatch reason instead of silently completing at the wrong hash. See tls_psk_hash for the sender-side ordering behavior.
 .TP
 .I tls_key_exchange
 Colon-separated list of key exchange groups. Overrides the profile default. Overrides cannot weaken a PQC profile's post-handshake group check. PQC hybrid key exchange increases handshake sizes by approximately 1120 bytes, which may require updates to network middleboxes with deep packet inspection.
+.sp
+The compatible profile offers no bare X25519 once its PQC groups install, so upgrading one endpoint of a pair breaks the key exchange with peers that can only offer X25519 (older audit releases on OpenSSL older than 3.5, whose own fallback leaves them X25519-only). To stage a staggered upgrade, set
+.B tls_key_exchange = X25519:secp384r1
+on the older endpoint before upgrading the pair: it keeps connecting to still-old peers over X25519 and negotiates P-384 with the upgraded endpoint (which offers P-384 as its classical group). After both endpoints are upgraded, remove the override and both sides converge on the PQC-led default. This deliberately keeps classical groups in play during migration; the
+.I pqc
+profile remains the enforce-only-quantum option. On FIPS-enabled hosts X25519 is not available for key exchange, so stage
+.B secp384r1
+alone there; OpenSSL rejects a group list containing an unavailable group as a whole, and the startup fallback lands on the same P-384 group either way.
+
 .TP
 .I tls_require_pqc
 Compatibility alias for tls_crypto_profile=pqc. If set to
@@ -513,7 +544,7 @@ and
 .I verify_email
 .
 .SH NOTES
-Changes to TLS configuration options (tls_psk_file, tls_psk_identity, tls_cipher_suites, tls_key_exchange, tls_require_pqc, tls_auth, tls_crypto_profile) require a full daemon restart to take effect. Switching the tls_allowed_clients ACL between single-PSK and per-identity key mode also requires a restart. The tls_allowed_clients ACL file is reloaded on SIGHUP without restarting the daemon; connected clients whose identity is disabled or removed by the reload are disconnected immediately.
+Changes to TLS configuration options (tls_psk_file, tls_psk_identity, tls_psk_hash, tls_cipher_suites, tls_key_exchange, tls_require_pqc, tls_auth, tls_crypto_profile) require a full daemon restart to take effect. Switching the tls_allowed_clients ACL between single-PSK and per-identity key mode also requires a restart. The tls_allowed_clients ACL file is reloaded on SIGHUP without restarting the daemon; connected clients whose identity is disabled or removed by the reload are disconnected immediately.
 .PP
 In a CAPP environment, the audit trail is considered so important that access to system resources must be denied if an audit trail cannot be created. In this environment, it would be suggested that /var/log/audit be on its own partition. This is to ensure that space detection is accurate and that no other process comes along and consumes part of it.
 .PP

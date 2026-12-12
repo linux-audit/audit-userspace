@@ -230,10 +230,9 @@ is supported. The default is
 Selects the cryptographic profile for TLS. Valid values are
 .IR compatible ", " system ", and " pqc .
 .I compatible
-uses robust classical TLS 1.3 PSK with opportunistic PQC hybrid key exchange.
+uses robust classical TLS 1.3 PSK with opportunistic PQC hybrid key exchange. This profile works on FIPS-enabled hosts.
 .I system
-defers all cipher and group selection to the system crypto policy. For FIPS
-deployments, configure the host for FIPS mode and use this profile.
+defers all cipher and group selection to the system crypto policy. This profile also works on FIPS-enabled hosts.
 .I pqc
 requires post-quantum hybrid key exchange. The default is
 .IR compatible .
@@ -246,11 +245,29 @@ The identity string sent to the server during TLS-PSK authentication. This optio
 .I tls_psk_file
 is set. The identity must contain only printable ASCII characters (no spaces or control characters) and must not exceed 255 bytes. There is no default.
 .TP
+.I tls_psk_hash
+Binder hash for this sender's PSK (RFC 9846, Section 4.3.11: one hash per externally established PSK, SHA-256 the default). Values are
+.IR sha256 " and " sha384 ,
+case-insensitive; the default is
+.IR sha256 .
+The PSK session is built strictly from this hash with no fallback, and the TLS 1.3 offer carries only suites hashing it (see
+.IR tls_cipher_suites ).
+A deployment that was relying on a SHA-384-only suite list must set this option to sha384 when upgrading: without it, the filter finds no matching suite and startup fails with an error naming the configured hash.
+
+.TP
 .I tls_cipher_suites
-Colon-separated list of TLS 1.3 cipher suites. Overrides the profile default. The default is "TLS_AES_128_GCM_SHA256:\:TLS_CHACHA20_POLY1305_SHA256:\:TLS_AES_256_GCM_SHA384".
+Colon-separated list of TLS 1.3 cipher suites. Overrides the profile default. The default is "TLS_AES_128_GCM_SHA256:\:TLS_CHACHA20_POLY1305_SHA256:\:TLS_AES_256_GCM_SHA384". This client applies the list filtered: only suites whose hash matches tls_psk_hash are offered, in the configured order. A server-preference collector whose own list leads a different hash cannot select a mismatching suite from the offer, because none is there. OpenSSL selects the negotiated cipher from this client's own offer before the server parses the PSK extension, so this ordering is what makes the negotiation land on a cipher the PSK binder can match (RFC 9846, Section 4.3.11). A SHA-256-default sender offers the SHA-256 suites from its list (for the compatible default, exactly the two SHA-256 suites, in their configured order). When the list contains no suite matching the bound hash, the filter cannot install and startup fails with an error naming the configured hash; the sender does not proceed to offer suites that could not produce a usable binder.
 .TP
 .I tls_key_exchange
 Colon-separated list of key exchange groups. Overrides the profile default. PQC hybrid key exchange increases the TLS ClientHello size by approximately 1120 bytes.
+.sp
+When one endpoint of a pair is being upgraded ahead of its peer (the peer being an older audit release on OpenSSL older than 3.5, which can only offer X25519), stage
+.B tls_key_exchange = X25519:secp384r1
+on the older endpoint before the upgrade: it keeps connecting over X25519 until upgraded and then shares P-384 with the upgraded endpoint. Remove the override once both ends run the PQC-led default; on FIPS-enabled hosts, where X25519 is unavailable for key exchange, stage
+.B secp384r1
+alone. See
+.B auditd.conf(5)
+for the collector-side sequence.
 .TP
 .I tls_require_pqc
 Compatibility alias for tls_crypto_profile=pqc. If set to
@@ -260,7 +277,7 @@ sets tls_crypto_profile to pqc. If set to
 has no effect on tls_crypto_profile. New configurations should use tls_crypto_profile directly.
 
 .SH "NOTES"
-Changes to TLS configuration options (tls_psk_file, tls_psk_identity, tls_cipher_suites, tls_key_exchange, tls_require_pqc, tls_auth, tls_crypto_profile) in the configuration file are not re-read on SIGHUP. However, SIGHUP destroys the current TLS context and forces a full reconnection with a new context built from the current (unchanged) configuration. Because the PSK key file is re-read from disk during context creation, rotating the key file contents followed by SIGHUP will activate the new key.
+Changes to TLS configuration options (tls_psk_file, tls_psk_identity, tls_psk_hash, tls_cipher_suites, tls_key_exchange, tls_require_pqc, tls_auth, tls_crypto_profile) in the configuration file are not re-read on SIGHUP. However, SIGHUP destroys the current TLS context and forces a full reconnection with a new context built from the current (unchanged) configuration. Because the PSK key file is re-read from disk during context creation, rotating the key file contents followed by SIGHUP will activate the new key.
 
 Specifying a local port may make it difficult to restart the audit
 subsystem due to the previous connection being in a TIME_WAIT state,
