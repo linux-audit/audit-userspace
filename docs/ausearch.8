@@ -221,7 +221,13 @@ Search for an event matching the given \fIexecutable\fP name.
 if OK,
 .TP
 1
-if nothing found, or argument errors or minor file access/read errors,
+if nothing found, or argument errors or minor file access errors,
+.TP
+2
+if there was an error reading the contents of a log file,
+.TP
+4
+if there was insufficient memory to save the checkpoint,
 .TP
 10
 invalid checkpoint data found in checkpoint file,

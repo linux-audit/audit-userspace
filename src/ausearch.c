@@ -496,6 +496,13 @@ static int process_log_fd(void)
 	/* For each record in file */
 	do {
 		ret = get_next_event(&entries);
+		if (ret < 0) {
+			/* A terminal read error leaves the report incomplete */
+			fprintf(stderr, "Error reading log (%s)\n",
+				strerror(errno));
+			fclose(log_fd);
+			return 2;
+		}
 		if ((ret != 0)||(entries->cnt == 0))
 			break;
 
@@ -604,6 +611,7 @@ static int get_next_event(llist **l)
 	char *rc;
 	char *buff = NULL;
 	int rcount = 0, timer_running = 0;
+	int saved_errno = 0;
 
 	/*
 	 * If we have any events ready to print ie have all records that
@@ -632,6 +640,10 @@ static int get_next_event(llist **l)
 		rc = fgets_unlocked(buff, MAX_AUDIT_MESSAGE_LENGTH,
 					log_fd);
 
+		/* Stash the error before alarm() or free() can clobber it */
+		if (rc == NULL)
+			saved_errno = errno;
+
 		if (timer_running) {
 			/* timer may have fired but that's ok */
 			timer_running = 0;
@@ -655,7 +667,7 @@ static int get_next_event(llist **l)
 			 * we do an exhaustive validation to see if there are complete events still
 			 */
 			if ((ferror_unlocked(log_fd) &&
-			     errno == EINTR) || feof_unlocked(log_fd)) {
+			     saved_errno == EINTR) || feof_unlocked(log_fd)) {
 				/*
 				 * Only attempt to mark all events as L_COMPLETE if we are
 				 * the last file being processed.
@@ -671,8 +683,10 @@ static int get_next_event(llist **l)
 					return 0;
 				else
 					return 1;
-			} else 
+			} else {
+				errno = saved_errno;
 				return -1; /* all other errors are terminal */
+			}
 		}
 	}
 	free(buff);
