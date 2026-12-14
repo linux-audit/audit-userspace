@@ -59,7 +59,7 @@ Send a signal to the audit daemon. You must have privileges to do this. Supporte
 .I stop, reload, rotate, resume, state.
 .TP
 .BI \-t
-Trim the subtrees after a mount command.
+Trim the subtrees after a mount command. This also removes \fBdir\fP rules whose directory is no longer found at the original path, for example after it was renamed.
 .SH STATUS OPTIONS
 .TP
 .B \-l
@@ -151,7 +151,7 @@ Device Major Number
 Device Minor Number
 .TP
 .B dir
-Full Path of Directory to watch. This will place a recursive watch on the directory and its whole subtree. It can only be used on exit list. See "\fB\-w\fP".
+Full Path of Directory to watch. This will place a recursive watch on the directory and its whole subtree. The watch stays with the directory itself, not with its path: if the directory or one of its parents is renamed, the rule keeps watching the original directory and a new directory created at the old path is not watched. If the original directory is deleted, the rule is removed. It can only be used on exit list. See "\fB\-w\fP".
 .TP
 .B egid
 Effective Group ID. May be numeric or the groups name.
@@ -211,7 +211,7 @@ Resource's SE Linux Low Level
 Resource's SE Linux High Level
 .TP
 .B path
-Insert a watch for the file system object at \fIpath\fP. You cannot insert a watch to the top level directory. This is prohibited by the kernel. Wildcards are not supported either and will generate a warning. The way that watches work is by tracking the inode internally. This can only be used on exit list.
+Insert a watch for the file system object at \fIpath\fP. You cannot insert a watch to the top level directory. This is prohibited by the kernel. Wildcards are not supported either and will generate a warning. The watch is placed on the parent directory and follows the name inside it, so a file that is replaced at \fIpath\fP is still watched. If the parent directory is renamed or deleted, the rule is removed. If a directory further up is renamed, the rule stays with the original location. This can only be used on exit list.
 .TP
 .B perm
 Permission filter for file operations. Supply the access type that a file system watch will trigger on. \fBr\fP=read, \fBw\fP=write, \fBx\fP=execute, \fBa\fP=attribute change. These permissions are not the standard file permissions, but rather the kind of syscall that would do this kind of thing. The read & write syscalls are omitted from this set since they would overwhelm the logs. But rather for reads or writes, the open flags are looked at to see what permission was requested. The perm field can only be used on exit list. You can use this without specifying a syscall and the kernel will select the syscalls that satisfy the access permissions being requested. This also requires supplying an arch parameter before the perm field. This way the kernel can better determine what syscalls are needed. Not supplying an arch will result in

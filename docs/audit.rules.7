@@ -40,7 +40,7 @@ Watches can also be created using the deprecated \-w format which allows for bac
 .B path
 and
 .B dir
-which is against a specific inode or directory tree respectively. It should also be noted that the recursive directory watch will stop if there is a mount point below the parent directory. There is an option to make the mounted subdirectory equivalent by using a
+which watch a single path or a whole directory tree respectively. See auditctl(8) for what happens to them when a watched path is renamed. It should also be noted that the recursive directory watch will stop if there is a mount point below the parent directory. There is an option to make the mounted subdirectory equivalent by using a
 .B -q
 rule.
 
