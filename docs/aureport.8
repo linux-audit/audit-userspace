@@ -143,6 +143,18 @@ Report about Virtualization events
 .BR \-x ,\  \-\-executable
 Report about executables
 
+.SH "EXIT STATUS"
+.TP 5
+0
+if OK,
+.TP
+1
+if no events of interest were found, or argument errors or minor
+file access errors,
+.TP
+2
+if there was an error reading the contents of a log file.
+
 .SH NOTE
 The boot time option is a convenience function and has limitations. The time it calculates is based on time now minus /proc/uptime. If after boot the system clock has been adjusted, perhaps by ntp, then the calculation may be wrong. In that case you'll need to fully specify the time. You can check the time it would use by running:
 

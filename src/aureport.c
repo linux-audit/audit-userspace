@@ -287,6 +287,13 @@ static int process_log_fd(const char *filename)
 	/* For each event in file */
 	do {
 		ret = get_event(&entries);
+		if (ret < 0) {
+			/* A terminal read error leaves the report incomplete */
+			fprintf(stderr, "Error reading log (%s)\n",
+				strerror(errno));
+			fclose(log_fd);
+			return 2;
+		}
 		if ((ret != 0)||(entries->cnt == 0)||(entries->head == NULL))
 			break;
 		// If report is RPT_TIME or RPT_SUMMARY, get 
@@ -364,6 +371,7 @@ static int get_event(llist **l)
 {
 	char *rc;
 	char *buff = NULL;
+	int saved_errno;
 
 	*l = get_ready_event(&lo);
 	if (*l)
@@ -384,6 +392,7 @@ static int get_event(llist **l)
 					break;
 			}
 		} else {
+			saved_errno = errno;
 			free(buff);
 			if (feof_unlocked(log_fd)) {
 				// Only mark all events complete if this is
@@ -396,8 +405,10 @@ static int get_event(llist **l)
 					return 0;
 				else
 					return 1;
-			} else 
+			} else {
+				errno = saved_errno;
 				return -1;
+			}
 		}
 	}
 	free(buff);
