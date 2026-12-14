@@ -127,8 +127,8 @@ static void output_raw(llist *l)
 		return;
 	}
 	do {
-		// Only add the separator for enriched events.
-		if (l->fmt == LF_ENRICHED)
+		// Only add the separator for enriched records.
+		if (n->interp)
 			n->message[n->mlen] = AUDIT_INTERP_SEPARATOR;
 		puts(n->message);
 	} while ((n=list_next(l)));
@@ -857,11 +857,11 @@ static void feed_auparse(llist *l, auparse_callback_ptr callback)
 	do {
 		// Records need to be terminated by a newline
 		// Temporarily replace it.
-		if (l->fmt == LF_ENRICHED)
+		if (n->interp)
 			n->message[n->mlen] = AUDIT_INTERP_SEPARATOR;
 		n->message[n->tlen] = 0x0a;
 		auparse_feed(feed_au, n->message, n->tlen+1);
-		if (l->fmt == LF_ENRICHED)
+		if (n->interp)
 			n->message[n->mlen] = 0;
 		n->message[n->tlen] = 0;
 	} while ((n=list_next(l)));
