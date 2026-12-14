@@ -97,6 +97,7 @@ static ATOMIC_INT usr1_info_requested = 0, usr2_info_requested = 0;
 static char subj[SUBJ_LEN];
 static uint32_t session;
 static struct ev_timer report_timer_watcher;
+static struct ev_prepare flush_error_watcher;
 struct ev_loop *loop;
 
 /* Local function prototypes */
@@ -262,6 +263,15 @@ static void report_timer_cb(struct ev_loop *loop __attribute__((unused)),
 			    int revents __attribute__((unused)))
 {
 	raise(SIGCONT);
+}
+
+/* Runs before each loop wait so a pending async flush error is
+ * handled even when no events arrive. */
+static void flush_error_cb(struct ev_loop *loop __attribute__((unused)),
+			   struct ev_prepare *w __attribute__((unused)),
+			   int revents __attribute__((unused)))
+{
+	check_async_flush_error();
 }
 
 void update_report_timer(unsigned int interval)
@@ -1118,6 +1128,9 @@ int main(int argc, char *argv[])
 
 	ev_timer_init(&report_timer_watcher, report_timer_cb, 0., 0.);
 
+	ev_prepare_init(&flush_error_watcher, flush_error_cb);
+	ev_prepare_start(loop, &flush_error_watcher);
+
 	if (config.report_interval)
 		update_report_timer(config.report_interval);
 
@@ -1165,6 +1178,7 @@ int main(int argc, char *argv[])
 	ev_signal_stop (loop, &sigterm_watcher);
 	ev_signal_stop (loop, &sigcont_watcher);
 	ev_timer_stop  (loop, &report_timer_watcher);
+	ev_prepare_stop(loop, &flush_error_watcher);
 
 	/* Write message to log that we are going down */
 	rc = audit_request_signal_info(fd);

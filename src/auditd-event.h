@@ -42,6 +42,7 @@ struct auditd_event {
 
 int dispatch_network_events(void);
 void write_logging_state(FILE *f);
+void check_async_flush_error(void);
 void shutdown_events(void);
 int init_event(struct daemon_conf *config);
 void resume_logging(void);

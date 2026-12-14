@@ -100,6 +100,13 @@ static ATOMIC_INT flush;
 static volatile ATOMIC_INT flush;
 #endif
 static auparse_state_t *au = NULL;
+#ifdef HAVE_ATOMIC
+static ATOMIC_INT async_flush_err = 0;
+static ATOMIC_INT async_flush_errno = 0;
+#else
+static volatile ATOMIC_INT async_flush_err = 0;
+static volatile ATOMIC_INT async_flush_errno = 0;
+#endif
 
 /* Local definitions */
 // The reason 24 was chosen is lost in time. Enriched events start life with
@@ -158,8 +165,16 @@ void shutdown_events(void)
 	pthread_cancel(flush_thread);
 	free((void *)format_buf);
 	auparse_destroy_ext(au, AUPARSE_DESTROY_ALL);
-	if (AUDIT_ATOMIC_LOAD(log_fd) >= 0)
-		fsync(AUDIT_ATOMIC_LOAD(log_fd));
+	if (AUDIT_ATOMIC_LOAD(async_flush_err))
+		audit_msg(LOG_ERR,
+			"Audit log could not be synced during the last flush (%s)",
+			strerror(AUDIT_ATOMIC_LOAD(async_flush_errno)));
+	if (AUDIT_ATOMIC_LOAD(log_fd) >= 0) {
+		if (fsync(AUDIT_ATOMIC_LOAD(log_fd)) < 0)
+			audit_msg(LOG_ERR,
+				"Error syncing audit log on shutdown (%s)",
+				strerror(errno));
+	}
 	if (log_file)
 		fclose(log_file);
 }
@@ -247,8 +262,28 @@ static void *flush_thread_main(void *arg)
 		AUDIT_ATOMIC_STORE(flush, 0);
 		pthread_mutex_unlock(&flush_lock);
 
-		if (AUDIT_ATOMIC_LOAD(log_fd) >= 0)
-			fsync(AUDIT_ATOMIC_LOAD(log_fd));
+		if (AUDIT_ATOMIC_LOAD(log_fd) >= 0) {
+			int fd = AUDIT_ATOMIC_LOAD(log_fd);
+
+			if (fsync(fd) < 0) {
+				/* Rotation may have closed the descriptor
+				 * between the load above and the sync. That is
+				 * not a disk error: the next flush syncs the
+				 * replacement file.
+				 */
+				if (errno == EBADF &&
+				    AUDIT_ATOMIC_LOAD(log_fd) != fd)
+					continue;
+
+				/* The error actions are unsafe from this worker
+				 * thread, so record the failure for the main
+				 * thread. errno is stored first so the pair is
+				 * read together.
+				 */
+				AUDIT_ATOMIC_STORE(async_flush_errno, errno);
+				AUDIT_ATOMIC_STORE(async_flush_err, 1);
+			}
+		}
 	}
 	return NULL;
 }
@@ -262,6 +297,20 @@ static void init_flush_thread(void)
 	AUDIT_ATOMIC_STORE(flush, 0);
 	pthread_create(&flush_thread, NULL, flush_thread_main, NULL);
 	pthread_detach(flush_thread);
+}
+
+/* Act on an fsync failure recorded by the flush thread. Called on the
+ * main thread, where the disk error actions are safe. */
+void check_async_flush_error(void)
+{
+	int err;
+
+	if (!AUDIT_ATOMIC_LOAD(async_flush_err))
+		return;
+
+	AUDIT_ATOMIC_STORE(async_flush_err, 0);
+	err = AUDIT_ATOMIC_LOAD(async_flush_errno);
+	do_disk_error_action("fsync", err);
 }
 
 static void replace_event_msg(struct auditd_event *e, const char *buf)
