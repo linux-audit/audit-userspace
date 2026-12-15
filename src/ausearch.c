@@ -174,7 +174,7 @@ int main(int argc, char *argv[])
 			case S_IFREG:
 			default:
 				rc = process_file(user_file);
-				if (checkpt_filename)
+				if (checkpt_filename && rc == 0)
 					/* we deal with failures via
 					 * checkpt_failure later */
 					(void)set_ChkPtFileDetails(user_file);
