@@ -449,14 +449,37 @@ entries. Values are
 .IR sha256 " and " sha384 ,
 case-insensitive; the default is
 .IR sha256 ,
-which RFC 9846, Section 4.3.11 defines as the default hash for externally established PSKs (one hash per PSK; SHA-384 is the only other hash TLS 1.3 cipher suites use). A client whose offer leads with a suite hashing differently than the bound hash is rejected with a logged psk-hash-mismatch reason naming the identity and both hashes. In per-identity key mode this option is ignored (with a startup notice); use the per-entry
+which RFC 9846, Section 4.3.11 defines as the default hash for externally
+established PSKs. Each PSK has one hash. In per-identity key mode, the
+collector takes the hash from the per-entry
 .I hash=
 column on
-.I tls_allowed_clients
-instead. A warning is logged at startup when the effective cipher list contains no suite matching the configured hash, since such clients cannot connect. A deployment that was relying on a SHA-384-only suite list on a remote sender must set tls_psk_hash to sha384 on that endpoint when upgrading: the strict binder construction makes the sha384 suites unusable for a SHA-256-default PSK, and the sender's startup fails with an error naming the mismatch.
+.IR tls_allowed_clients .
+In that mode, setting
+.I tls_psk_hash
+to SHA-384 produces a startup notice. The collector logs a startup warning
+when the effective cipher list has no suite matching the configured hash.
+.sp
+For an existing deployment using SHA-384-only cipher suites, configure
+each endpoint for SHA-384 as it is upgraded. Set
+.B "tls_psk_hash = sha384"
+on the sender and on a collector in shared-key mode. For a collector in
+per-identity key mode, set
+.B hash=sha384
+on the corresponding entries in
+.IR tls_allowed_clients .
 .TP
 .I tls_cipher_suites
-Colon-separated list of TLS 1.3 cipher suites. Overrides the profile default. The default is "TLS_AES_128_GCM_SHA256:\:TLS_CHACHA20_POLY1305_SHA256:\:TLS_AES_256_GCM_SHA384". The collector applies this list exactly as written: it never reorders it and negotiates in the client's offer order. TLS 1.3 external PSK binders must match the negotiated cipher's hash (RFC 9846, Section 4.3.11), so each PSK is bound to one hash via tls_psk_hash (or the per-identity hash= column) and a client whose offer leads with a different hash is rejected with a logged psk-hash-mismatch reason instead of silently completing at the wrong hash. See tls_psk_hash for the sender-side ordering behavior.
+Colon-separated list of TLS 1.3 cipher suites. Overrides the profile default.
+The default is "TLS_AES_128_GCM_SHA256:\:TLS_CHACHA20_POLY1305_SHA256:\:TLS_AES_256_GCM_SHA384".
+The collector keeps the configured suite order. OpenSSL uses the client's
+preference by default and uses the collector's preference when the OpenSSL
+policy enables
+.BR ServerPreference .
+If the selected cipher suite uses a different hash from the one bound to the
+PSK, the collector rejects the connection and logs
+.B psk-hash-mismatch
+with the identity and both hashes.
 .TP
 .I tls_key_exchange
 Colon-separated list of key exchange groups. Overrides the profile default. Overrides cannot weaken a PQC profile's post-handshake group check. PQC hybrid key exchange increases handshake sizes by approximately 1120 bytes, which may require updates to network middleboxes with deep packet inspection.
