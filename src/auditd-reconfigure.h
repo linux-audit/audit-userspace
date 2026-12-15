@@ -11,11 +11,9 @@
 #ifndef AUDITD_RECONFIGURE_H
 #define AUDITD_RECONFIGURE_H
 
-#include <stdio.h>
 #include "auditd-event.h"
 
 struct auditd_reconfigure_state {
-	FILE **log_file;
 	unsigned int *disk_err_warning;
 	int *fs_space_warning;
 	int *fs_admin_space_warning;
@@ -29,6 +27,7 @@ struct auditd_reconfigure_ops {
 	int (*fix_disk_permissions)(void);
 	void (*check_excess_logs)(void);
 	void (*do_disk_error_action)(const char *func, int err);
+	void (*close_audit_log)(void);
 	int (*open_audit_log)(void);
 	int (*get_log_fd)(void);
 };

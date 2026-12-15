@@ -23,6 +23,7 @@
 
 static const void *watched_free;
 static unsigned int watched_free_count;
+static unsigned int close_log_count;
 static unsigned int open_log_count;
 static unsigned int disk_error_count;
 
@@ -99,8 +100,15 @@ void audit_msg(int priority, const char *fmt, ...)
  */
 static int fail_permission_repair(void)
 {
+	assert(close_log_count == 1);
 	errno = EPERM;
 	return 1;
+}
+
+/* Record a log close. Returns nothing. */
+static void count_log_close(void)
+{
+	close_log_count++;
 }
 
 /*
@@ -285,15 +293,15 @@ static void test_new_node_name_replaces_null_value(void)
 static void test_permission_repair_failure_stops_reopen(void)
 {
 	struct auditd_reconfigure_context ctx;
-	FILE *log_file = NULL;
 	int logging_suspended = 0;
 
 	memset(&ctx, 0, sizeof(ctx));
-	ctx.state.log_file = &log_file;
 	ctx.state.logging_suspended = &logging_suspended;
 	ctx.ops.fix_disk_permissions = fail_permission_repair;
+	ctx.ops.close_audit_log = count_log_close;
 	ctx.ops.open_audit_log = count_log_open;
 	ctx.ops.do_disk_error_action = count_disk_error;
+	close_log_count = 0;
 	open_log_count = 0;
 	disk_error_count = 0;
 

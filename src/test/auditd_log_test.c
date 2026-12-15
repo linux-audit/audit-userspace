@@ -1,4 +1,4 @@
-/* auditd_log_test.c - audit log path permission tests
+/* auditd_log_test.c - audit log write and path permission tests
  * Copyright 2026 Red Hat Inc.
  * All Rights Reserved.
  *
@@ -18,8 +18,56 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <sys/uio.h>
 #include <unistd.h>
 #include "auditd-log.h"
+
+static const int *writev_results;
+static size_t writev_results_left;
+
+extern ssize_t __real_writev(int fd, const struct iovec *iov, int count);
+
+/* Apply the next scripted result to fd and iov, or call writev normally. */
+ssize_t __wrap_writev(int fd, const struct iovec *iov, int count)
+{
+	int result;
+
+	if (!writev_results_left)
+		return __real_writev(fd, iov, count);
+	writev_results_left--;
+	result = *writev_results++;
+	if (result < 0) {
+		errno = -result;
+		return -1;
+	}
+	assert((size_t)result <= iov[0].iov_len);
+	return write(fd, iov[0].iov_base, result);
+}
+
+/* Check the byte count, the emitted bytes, and the final write status. */
+static void test_log_write(const int *results, size_t count, int error,
+		const char *expected)
+{
+	char buf[sizeof("record\n")];
+	size_t written;
+	int fds[2];
+	int rc;
+
+	assert(pipe(fds) == 0);
+	writev_results = results;
+	writev_results_left = count;
+	rc = auditd_log_write(fds[1], "record", &written);
+	if (error)
+		assert(rc == -1 && errno == error);
+	else
+		assert(rc == 0);
+	assert(writev_results_left == 0);
+	assert(written == strlen(expected));
+	assert(close(fds[1]) == 0);
+	assert(read(fds[0], buf, sizeof(buf)) == (ssize_t)written);
+	assert(memcmp(buf, expected, written) == 0);
+	assert(close(fds[0]) == 0);
+}
 
 /*
  * make_path - construct a path within the disposable test root
@@ -322,12 +370,15 @@ static void cleanup_tree(const char *root)
 }
 
 /*
- * main - run audit log path permission regression coverage
+ * main - run audit log write and path permission regression coverage
  *
  * Returns EXIT_SUCCESS when every assertion passes.
  */
 int main(void)
 {
+	const int interrupted[] = { -EINTR, 3, -EINTR, 3, -EINTR };
+	const int disk_full[] = { 3, -ENOSPC };
+	const int no_progress[] = { 0 };
 	struct auditd_log_policy policy = {
 		.owner = geteuid(),
 		.group = geteuid() == 0 ? 1 : getegid(),
@@ -335,6 +386,10 @@ int main(void)
 	};
 	char root[] = "auditd-log-test-XXXXXX";
 	int root_fd, root_group_preserved;
+
+	test_log_write(interrupted, 5, 0, "record\n");
+	test_log_write(disk_full, 2, ENOSPC, "rec");
+	test_log_write(no_progress, 1, EIO, "");
 
 	assert(mkdtemp(root) != NULL);
 	assert(chmod(root, 0700) == 0);

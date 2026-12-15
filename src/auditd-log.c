@@ -15,8 +15,60 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/uio.h>
 #include <unistd.h>
 #include "auditd-log.h"
+
+/*
+ * auditd_log_write - append a formatted record and its newline
+ * @fd: descriptor for the audit log
+ * @message: NUL-terminated record, or NULL after a formatting allocation fails
+ * @written: bytes accepted by the kernel, including on failure
+ *
+ * Returns 0 when the entire record was written, or -1 with errno set.
+ */
+int auditd_log_write(int fd, const char *message, size_t *written)
+{
+	struct iovec parts[2];
+	struct iovec *part = parts;
+	int count = 2;
+
+	*written = 0;
+	/* Keep the placeholder previously emitted by fprintf. */
+	if (message == NULL)
+		message = "(null)";
+	parts[0].iov_base = (void *)message;
+	parts[0].iov_len = strlen(message);
+	parts[1].iov_base = (void *)"\n";
+	parts[1].iov_len = 1;
+
+	while (count) {
+		ssize_t rc;
+
+		do {
+			rc = writev(fd, part, count);
+		} while (rc < 0 && errno == EINTR);
+		if (rc < 0)
+			return -1;
+		if (rc == 0) {
+			errno = EIO;
+			return -1;
+		}
+
+		/* Resume at the first byte the kernel has not accepted. */
+		*written += rc;
+		while (count && (size_t)rc >= part->iov_len) {
+			rc -= part->iov_len;
+			part++;
+			count--;
+		}
+		if (count) {
+			part->iov_base = (char *)part->iov_base + rc;
+			part->iov_len -= rc;
+		}
+	}
+	return 0;
+}
 
 /*
  * validate_directory - verify that only the trusted owner can modify a dir

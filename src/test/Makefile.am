@@ -76,6 +76,7 @@ auditd_dispatch_test_SOURCES = auditd_dispatch_test.c
 auditd_config_manager_test_SOURCES = auditd_config_manager_test.c
 auditd_config_manager_test_LDADD = -lpthread
 auditd_log_test_SOURCES = auditd_log_test.c ${top_srcdir}/src/auditd-log.c
+auditd_log_test_LDFLAGS = ${AM_LDFLAGS} -Wl,--wrap=writev
 auditd_reconfigure_test_CFLAGS = ${AM_CFLAGS} -I${top_srcdir}/src/libev
 auditd_reconfigure_test_SOURCES = auditd_reconfigure_test.c
 auditctl_key_test_SOURCES = auditctl_key_test.c \

@@ -77,12 +77,8 @@ static void init_flush_thread(void);
 
 /* Local Data */
 static struct daemon_conf *config;
-#ifdef HAVE_ATOMIC
-static ATOMIC_INT log_fd;
-#else
-static volatile ATOMIC_INT log_fd;
-#endif
-static FILE *log_file = NULL;
+/* The main thread owns log_fd. The flush worker borrows it under flush_lock. */
+static int log_fd = -1;
 static unsigned int disk_err_warning = 0;
 static int fs_space_warning = 0;
 static int fs_admin_space_warning = 0;
@@ -92,13 +88,12 @@ static unsigned int known_logs = 0;
 static char *format_buf = NULL;
 static off_t log_size = 0;
 static pthread_t flush_thread;
-static pthread_mutex_t flush_lock;
-static pthread_cond_t do_flush;
-#ifdef HAVE_ATOMIC
-static ATOMIC_INT flush;
-#else
-static volatile ATOMIC_INT flush;
-#endif
+static pthread_mutex_t flush_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t do_flush = PTHREAD_COND_INITIALIZER;
+static int flush;
+static int flush_fd = -1;
+static int flush_stopping;
+static int flush_started;
 static auparse_state_t *au = NULL;
 
 /* Local definitions */
@@ -131,7 +126,7 @@ void write_logging_state(FILE *f)
 		fprintf(f,"logs detected last rotate/shift = %u\n", known_logs);
 		fprintf(f, "space left on partition = %s\n",
 					fs_space_left ? "yes" : "no");
-		rc = fstatfs(AUDIT_ATOMIC_LOAD(log_fd), &buf);
+		rc = fstatfs(log_fd, &buf);
 		if (rc == 0) {
 			fprintf(f, "Logging partition free space = %llu MiB\n",
 				(long long unsigned)
@@ -152,23 +147,64 @@ void write_logging_state(FILE *f)
 	}
 }
 
+/* Publish an open descriptor to the flush worker. Returns nothing. */
+static void set_log_fd(int fd)
+{
+	pthread_mutex_lock(&flush_lock);
+	log_fd = fd;
+	pthread_mutex_unlock(&flush_lock);
+}
+
+/* Detach the active log and close it once any in-flight sync ends. */
+static void close_audit_log(void)
+{
+	int fd;
+
+	pthread_mutex_lock(&flush_lock);
+	fd = log_fd;
+	log_fd = -1;
+	if (fd == flush_fd)
+		fd = -1;  /* The flush worker will close its borrowed descriptor. */
+	pthread_mutex_unlock(&flush_lock);
+	if (fd >= 0)
+		close(fd);
+}
+
+/* Sync fd to disk, retrying interruptions. Returns fsync's status. */
+static int sync_log_fd(int fd)
+{
+	int rc;
+
+	do {
+		rc = fsync(fd);
+	} while (rc < 0 && errno == EINTR);
+	return rc;
+}
+
 void shutdown_events(void)
 {
 	// We are no longer processing events, sync the disk and close up.
-	pthread_cancel(flush_thread);
+	if (flush_started) {
+		pthread_mutex_lock(&flush_lock);
+		flush_stopping = 1;
+		pthread_cond_signal(&do_flush);
+		pthread_mutex_unlock(&flush_lock);
+		pthread_join(flush_thread, NULL);
+		flush_started = 0;
+	}
 	free((void *)format_buf);
+	format_buf = NULL;
 	auparse_destroy_ext(au, AUPARSE_DESTROY_ALL);
-	if (AUDIT_ATOMIC_LOAD(log_fd) >= 0)
-		fsync(AUDIT_ATOMIC_LOAD(log_fd));
-	if (log_file)
-		fclose(log_file);
+	au = NULL;
+	if (log_fd >= 0)
+		sync_log_fd(log_fd);
+	close_audit_log();
 }
 
 int init_event(struct daemon_conf *conf)
 {
 	/* Store the netlink descriptor and config info away */
 	config = conf;
-	AUDIT_ATOMIC_STORE(log_fd, -1);
 
 	/* Now open the log */
 	if (config->daemonize == D_BACKGROUND) {
@@ -176,18 +212,23 @@ int init_event(struct daemon_conf *conf)
 			return 1;
 		if (open_audit_log())
 			return 1;
-		setup_percentages(config, AUDIT_ATOMIC_LOAD(log_fd));
+		setup_percentages(config, log_fd);
 	} else {
-		AUDIT_ATOMIC_STORE(log_fd, 1); // stdout
-		log_file = fdopen(AUDIT_ATOMIC_LOAD(log_fd), "a");
-		if (log_file == NULL) {
+		int flags = fcntl(STDOUT_FILENO, F_GETFL);
+
+		if (flags >= 0 && (flags & O_ACCMODE) == O_RDONLY) {
+			errno = EBADF;
+			flags = -1;
+		}
+		/* Keep the append semantics of the foreground stream. */
+		if (flags < 0 || (!(flags & O_APPEND) &&
+		    fcntl(STDOUT_FILENO, F_SETFL, flags | O_APPEND) < 0)) {
 			audit_msg(LOG_ERR,
 				"Error setting up stdout descriptor (%s)",
 				strerror(errno));
 			return 1;
 		}
-		/* Set it to line buffering */
-		setlinebuf(log_file);
+		set_log_fd(STDOUT_FILENO);
 	}
 
 	if (config->daemonize == D_BACKGROUND) {
@@ -206,17 +247,14 @@ int init_event(struct daemon_conf *conf)
 	format_buf = (char *)malloc(FORMAT_BUF_LEN);
 	if (format_buf == NULL) {
 		audit_msg(LOG_ERR, "No memory for formatting, exiting");
-		if (log_file)
-			fclose(log_file);
-		log_file = NULL;
+		close_audit_log();
 		return 1;
 	}
 	init_flush_thread();
 	return 0;
 }
 
-/* This tells the OS that pending writes need to get going.
- * Its only used when flush == incremental_async. */
+/* Sync queued writes for incremental_async. Ignores arg and returns NULL. */
 static void *flush_thread_main(void *arg)
 {
 	sigset_t sigs;
@@ -231,37 +269,49 @@ static void *flush_thread_main(void *arg)
 	sigaddset(&sigs, SIGCONT);
 	pthread_sigmask(SIG_SETMASK, &sigs, NULL);
 
-	while (!AUDIT_ATOMIC_LOAD(stop)) {
+	for (;;) {
+		int fd;
+
 		pthread_mutex_lock(&flush_lock);
 
-		// In the event that the logging thread requests another
-		// flush before the first completes, this simply turns
-		// into a loop of fsyncs.
-		while (AUDIT_ATOMIC_LOAD(flush) == 0) {
+		while (!flush && !flush_stopping)
 			pthread_cond_wait(&do_flush, &flush_lock);
-			if (AUDIT_ATOMIC_LOAD(stop)) {
-				pthread_mutex_unlock(&flush_lock);
-				return NULL;
-			}
+		if (flush_stopping) {
+			pthread_mutex_unlock(&flush_lock);
+			return NULL;
 		}
-		AUDIT_ATOMIC_STORE(flush, 0);
+		flush = 0;
+		fd = flush_fd = log_fd;
 		pthread_mutex_unlock(&flush_lock);
 
-		if (AUDIT_ATOMIC_LOAD(log_fd) >= 0)
-			fsync(AUDIT_ATOMIC_LOAD(log_fd));
+		if (fd < 0)
+			continue;
+		sync_log_fd(fd);
+
+		pthread_mutex_lock(&flush_lock);
+		flush_fd = -1;
+		if (fd == log_fd)
+			fd = -1;
+		pthread_mutex_unlock(&flush_lock);
+		if (fd >= 0)
+			close(fd);
 	}
-	return NULL;
 }
 
 /* We setup the flush thread no matter what. This is incase a reconfig
  * changes from non incremental to incremental or vice versa. */
 static void init_flush_thread(void)
 {
-	pthread_mutex_init(&flush_lock, NULL);
-	pthread_cond_init(&do_flush, NULL);
-	AUDIT_ATOMIC_STORE(flush, 0);
-	pthread_create(&flush_thread, NULL, flush_thread_main, NULL);
-	pthread_detach(flush_thread);
+	int rc;
+
+	flush = 0;
+	flush_stopping = 0;
+	rc = pthread_create(&flush_thread, NULL, flush_thread_main, NULL);
+	if (rc == 0)
+		flush_started = 1;
+	else
+		audit_msg(LOG_WARNING, "Could not start audit log flush thread (%s)",
+			  strerror(rc));
 }
 
 static void replace_event_msg(struct auditd_event *e, const char *buf)
@@ -665,44 +715,19 @@ void handle_event(struct auditd_event *e)
 					config->daemonize == D_FOREGROUND)) {
 		write_to_log(e);
 
-		/* See if we need to flush to disk manually */
-		if (config->flush == FT_INCREMENTAL ||
-			config->flush == FT_INCREMENTAL_ASYNC) {
-			count++;
-			if ((count % config->freq) == 0) {
-				int rc;
-				errno = 0;
-				do {
-					rc = fflush_unlocked(log_file);
-				} while (rc < 0 && errno == EINTR);
-		                if (errno) {
-					if (errno == ENOSPC &&
-					     fs_space_left == 1) {
-					     fs_space_left = 0;
-					     do_disk_full_action();
-				        } else
-					     //EIO is only likely failure mode
-					     do_disk_error_action("flush",
-						errno);
-				}
-
-				if (config->daemonize == D_BACKGROUND) {
-					if (config->flush == FT_INCREMENTAL) {
-						/* EIO is only likely failure */
-						if (AUDIT_ATOMIC_LOAD(log_fd) >= 0 &&
-							fsync(AUDIT_ATOMIC_LOAD(log_fd)) != 0) {
-						     do_disk_error_action(
-							"fsync",
-							errno);
-						}
-					} else {
-						pthread_mutex_lock(&flush_lock);
-						AUDIT_ATOMIC_STORE(flush, 1);
-						pthread_cond_signal(&do_flush);
-						pthread_mutex_unlock(
-								   &flush_lock);
-					}
-				}
+		/* A disk action may have closed the log descriptor. */
+		if ((config->flush == FT_INCREMENTAL ||
+		     config->flush == FT_INCREMENTAL_ASYNC) &&
+		    ++count % config->freq == 0 &&
+		    config->daemonize == D_BACKGROUND && log_fd >= 0) {
+			if (config->flush == FT_INCREMENTAL) {
+				if (sync_log_fd(log_fd) < 0)
+					do_disk_error_action("fsync", errno);
+			} else if (flush_started) {
+				pthread_mutex_lock(&flush_lock);
+				flush = 1;
+				pthread_cond_signal(&do_flush);
+				pthread_mutex_unlock(&flush_lock);
 			}
 		}
 	} else if (!config->write_logs && config->daemonize == D_BACKGROUND)
@@ -733,7 +758,7 @@ void resume_logging(void)
 	// User space action scripts cause fd to close
 	// Need to reopen here to recreate the file if the
 	// script deleted or moved it.
-	if (log_file == NULL) {
+	if (log_fd < 0) {
 		if (fix_disk_permissions() || open_audit_log()) {
 			int saved_errno = errno;
 			audit_msg(LOG_WARNING,
@@ -752,12 +777,15 @@ void resume_logging(void)
 /* This function writes the given buf to the current log file */
 static void write_to_log(const struct auditd_event *e)
 {
+	size_t written;
 	int rc;
 	int ack_type = AUDIT_RMW_TYPE_ACK;
 	const char *msg = "";
 
 	/* write it to disk */
-	rc = fprintf(log_file, "%s\n", e->reply.message);
+	rc = auditd_log_write(log_fd, e->reply.message, &written);
+	if (config->daemonize == D_BACKGROUND)
+		log_size += written;
 
 	/* error? Handle it */
 	if (rc < 0) {
@@ -784,7 +812,6 @@ static void write_to_log(const struct auditd_event *e)
 			// actionable. There may be some temporary condition
 			// that the system recovers from. The real error
 			// occurs on write.
-			log_size += rc;
 			check_log_file_size();
 			// Keep loose tabs on the free space
 			if ((log_size % 8) < 3)
@@ -816,10 +843,7 @@ static void check_log_file_size(void)
 			    "Audit daemon log file is larger than max size");
 				break;
 			case SZ_EXEC:
-				if (log_file)
-					fclose(log_file);
-				log_file = NULL;
-				AUDIT_ATOMIC_STORE(log_fd, -1);
+				close_audit_log();
 				logging_suspended = 1;
 				if (safe_exec(config->max_log_file_exe, 1) < 1)
 					audit_msg(LOG_ALERT,
@@ -832,10 +856,7 @@ static void check_log_file_size(void)
 				// intervention can move or delete the file.
 				// We don't want to keep logging to a deleted
 				// file.
-				if (log_file)
-					fclose(log_file);
-				log_file = NULL;
-				AUDIT_ATOMIC_STORE(log_fd, -1);
+				close_audit_log();
 				logging_suspended = 1;
 				break;
 			case SZ_ROTATE:
@@ -863,10 +884,10 @@ static void check_space_left(void)
 	int rc;
 	struct statfs buf;
 
-	if (AUDIT_ATOMIC_LOAD(log_fd) < 0)
+	if (log_fd < 0)
 		return;
 
-        rc = fstatfs(AUDIT_ATOMIC_LOAD(log_fd), &buf);
+        rc = fstatfs(log_fd, &buf);
         if (rc == 0) {
 		if (buf.f_bavail < 5) {
 			/* we won't consume the last 5 blocks */
@@ -984,10 +1005,7 @@ static void do_space_left_action(int admin)
 		case FA_EXEC:
 			// Close the logging file in case the script zips or
 			// moves the file. We'll reopen in sigusr2 handler
-			if (log_file)
-				fclose(log_file);
-			log_file = NULL;
-			AUDIT_ATOMIC_STORE(log_fd, -1);
+			close_audit_log();
 			logging_suspended = 1;
 			if (admin)
 				safe_exec(config->admin_space_left_exe, 0);
@@ -1000,10 +1018,7 @@ static void do_space_left_action(int admin)
 			// We need to close the file so that manual
 			// intervention can move or delete the file. We
 			// don't want to keep logging to a deleted file.
-			if (log_file)
-				fclose(log_file);
-			log_file = NULL;
-			AUDIT_ATOMIC_STORE(log_fd, -1);
+			close_audit_log();
 			logging_suspended = 1;
 			break;
 		case FA_SINGLE:
@@ -1045,10 +1060,7 @@ static void do_disk_full_action(void)
 		case FA_EXEC:
 			// Close the logging file in case the script zips or
 			// moves the file. We'll reopen in sigusr2 handler
-			if (log_file)
-				fclose(log_file);
-			log_file = NULL;
-			AUDIT_ATOMIC_STORE(log_fd, -1);
+			close_audit_log();
 			logging_suspended = 1;
 			safe_exec(config->disk_full_exe, 0);
 			break;
@@ -1058,10 +1070,7 @@ static void do_disk_full_action(void)
 			// We need to close the file so that manual
 			// intervention can move or delete the file. We
 			// don't want to keep logging to a deleted file.
-			if (log_file)
-				fclose(log_file);
-			log_file = NULL;
-			AUDIT_ATOMIC_STORE(log_fd, -1);
+			close_audit_log();
 			logging_suspended = 1;
 			break;
 		case FA_SINGLE:
@@ -1102,10 +1111,7 @@ static void do_disk_error_action(const char *func, int err)
 		case FA_EXEC:
 			// Close the logging file in case the script zips or
 			// moves the file. We'll reopen in sigusr2 handler
-			if (log_file)
-				fclose(log_file);
-			log_file = NULL;
-			AUDIT_ATOMIC_STORE(log_fd, -1);
+			close_audit_log();
 			logging_suspended = 1;
 			safe_exec(config->disk_error_exe, 0);
 			break;
@@ -1115,10 +1121,7 @@ static void do_disk_error_action(const char *func, int err)
 			// We need to close the file so that manual
 			// intervention can move or delete the file. We
 			// don't want to keep logging to a deleted file.
-			if (log_file)
-				fclose(log_file);
-			log_file = NULL;
-			AUDIT_ATOMIC_STORE(log_fd, -1);
+			close_audit_log();
 			logging_suspended = 1;
 			break;
 		case FA_SINGLE:
@@ -1245,22 +1248,18 @@ static void rotate_logs(unsigned int num_logs, unsigned int keep_logs)
 	/* Close audit file. fchmod and fchown errors are not fatal because we
 	 * already adjusted log file permissions and ownership when opening the
 	 * log file. */
-	if (AUDIT_ATOMIC_LOAD(log_fd) >= 0) {
-		if (fchmod(AUDIT_ATOMIC_LOAD(log_fd), config->log_group ? S_IRUSR|S_IRGRP :
+	if (log_fd >= 0) {
+		if (fchmod(log_fd, config->log_group ? S_IRUSR|S_IRGRP :
 			  S_IRUSR) < 0){
 		    audit_msg(LOG_WARNING, "Couldn't change permissions while "
 			"rotating log file (%s)", strerror(errno));
 		}
-		if (fchown(AUDIT_ATOMIC_LOAD(log_fd), 0, config->log_group) < 0) {
+		if (fchown(log_fd, 0, config->log_group) < 0) {
 		    audit_msg(LOG_WARNING, "Couldn't change ownership while "
 			"rotating log file (%s)", strerror(errno));
 		}
 	}
-	if (log_file) {
-		AUDIT_ATOMIC_STORE(log_fd, -1);
-		fclose(log_file);
-		log_file = NULL;
-	}
+	close_audit_log();
 
 	/* Rotate */
 	len = strlen(config->log_file) + 16;
@@ -1458,17 +1457,7 @@ retry:
 		return 1;
 	}
 
-	AUDIT_ATOMIC_STORE(log_fd, lfd);
-	log_file = fdopen(lfd, "a");
-	if (log_file == NULL) {
-		audit_msg(LOG_CRIT, "Error setting up log descriptor (%s)",
-			strerror(errno));
-		close(lfd);
-		return 1;
-	}
-
-	/* Set it to line buffering */
-	setlinebuf(log_file);
+	set_log_fd(lfd);
 	return 0;
 }
 
@@ -1523,7 +1512,7 @@ static pid_t safe_exec(const char *exe, int resume_on_exit)
  */
 static int get_log_fd(void)
 {
-	return AUDIT_ATOMIC_LOAD(log_fd);
+	return log_fd;
 }
 
 /*
@@ -1538,7 +1527,6 @@ static void reconfigure(struct auditd_event *e)
 		.event = e,
 		.config = config,
 		.state = {
-			.log_file = &log_file,
 			.disk_err_warning = &disk_err_warning,
 			.fs_space_warning = &fs_space_warning,
 			.fs_admin_space_warning = &fs_admin_space_warning,
@@ -1551,6 +1539,7 @@ static void reconfigure(struct auditd_event *e)
 			.fix_disk_permissions = fix_disk_permissions,
 			.check_excess_logs = check_excess_logs,
 			.do_disk_error_action = do_disk_error_action,
+			.close_audit_log = close_audit_log,
 			.open_audit_log = open_audit_log,
 			.get_log_fd = get_log_fd,
 		},

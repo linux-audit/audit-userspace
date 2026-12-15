@@ -24,6 +24,7 @@ struct auditd_log_policy {
 	unsigned int num_logs;
 };
 
+int auditd_log_write(int fd, const char *message, size_t *written);
 int auditd_log_path_open(struct auditd_log_path *path, const char *file,
 		const struct auditd_log_policy *policy);
 int auditd_log_path_openat(struct auditd_log_path *path, int root_fd,
