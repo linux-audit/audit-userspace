@@ -722,14 +722,36 @@ static int opt_failure(opt_handler_params_t *args)
 	return retval;
 }
 
+/*
+ * parse_u32 - convert a whole option argument to a 32 bit number
+ * @str: argument text, which the caller has checked starts with a digit
+ * @out: receives the number when the conversion succeeds
+ *
+ * Base 0 is kept so that hexadecimal input still works. Text after the
+ * number, and a number that does not fit in 32 bits, are refused.
+ *
+ * Returns: 0 on success or -1 for bad syntax or a value above UINT32_MAX.
+ */
+static int parse_u32(const char *str, uint32_t *out)
+{
+	char *end;
+	unsigned long val;
+
+	errno = 0;
+	val = strtoul(str, &end, 0);
+	if (errno || end == str || *end != '\0' || val > UINT32_MAX)
+		return -1;
+
+	*out = val;
+	return 0;
+}
+
 static int opt_rate(opt_handler_params_t *args)
 {
 	int retval = args->retval;
 	if (optarg && isdigit((unsigned char)optarg[0])) {
 		uint32_t rate;
-		errno = 0;
-		rate = strtoul(optarg, NULL, 0);
-		if (errno) {
+		if (parse_u32(optarg, &rate)) {
 			args->finish = 1;
 			audit_msg(LOG_ERR, "Error converting rate");
 			return OPT_ERROR_NO_REPLY;
@@ -752,9 +774,7 @@ static int opt_backlog(opt_handler_params_t *args)
 	int retval = args->retval;
 	if (optarg && isdigit((unsigned char)optarg[0])) {
 		uint32_t limit;
-		errno = 0;
-		limit = strtoul(optarg, NULL, 0);
-		if (errno) {
+		if (parse_u32(optarg, &limit)) {
 			audit_msg(LOG_ERR, "Error converting backlog");
 			args->finish = 1;
 			return OPT_ERROR_NO_REPLY;
@@ -1287,9 +1307,7 @@ static int opt_wait_time(opt_handler_params_t *args)
   HAVE_DECL_AUDIT_STATUS_BACKLOG_WAIT_TIME == 1
 	if (optarg && isdigit((unsigned char)optarg[0])) {
 		uint32_t bwt;
-		errno = 0;
-		bwt = strtoul(optarg, NULL, 0);
-		if (errno) {
+		if (parse_u32(optarg, &bwt)) {
 			audit_msg(LOG_ERR,
 					  "Error converting backlog_wait_time");
 			args->finish = 1;
