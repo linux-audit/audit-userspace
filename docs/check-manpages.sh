@@ -29,8 +29,11 @@ fi
 
 failed=0
 found=0
-page_list=$(mktemp "${TMPDIR:-/tmp}/audit-manpages.XXXXXX") || exit 1
-trap 'rm -f "$page_list"' EXIT HUP INT TERM
+temp_dir=$(mktemp -d "${TMPDIR:-/tmp}/audit-manpages.XXXXXX") || exit 1
+trap 'rm -rf "$temp_dir"' EXIT HUP INT TERM
+page_list=$temp_dir/pages
+manpath=$temp_dir/manpath
+mkdir "$manpath" || exit 1
 
 find "$top_srcdir" \
 	-type d \( -name .git -o -name .libs -o -name autom4te.cache -o -name .pc \) \
@@ -42,20 +45,28 @@ if test "$top_builddir" != "$top_srcdir"; then
 		>> "$page_list" || exit 1
 fi
 sort -u "$page_list" -o "$page_list" || exit 1
+working_dir=$(pwd -P) || exit 1
+
+# The sources are not under manN directories, where .so manN/name.N looks.
+# Expose each page under its section so man -l can resolve includes.
+while IFS= read -r page; do
+	name=${page##*/}
+	section=${name##*.}
+	mkdir -p "$manpath/man$section" || exit 1
+	case $page in
+		/*) target=$page ;;
+		*) target=$working_dir/$page ;;
+	esac
+	if test ! -e "$manpath/man$section/$name"; then
+		ln -s "$target" "$manpath/man$section/$name" || exit 1
+	fi
+done < "$page_list"
 
 while IFS= read -r page; do
 	found=1
 
-	# .so-only stubs redirect to another page via a manpath-relative
-	# path (e.g. "man3/foo.3") that cannot resolve under man -l.
-	# Skip them; they work correctly once installed.
-	if grep -qx '\.so man[0-9]/.*' "$page" 2>/dev/null &&
-		! grep -qvx '\.so man[0-9]/.*' "$page" 2>/dev/null; then
-		continue
-	fi
-
 	output=$(
-		LC_ALL=C.UTF-8 MANROFFSEQ='' MANWIDTH=80 \
+		LC_ALL=C.UTF-8 MANROFFSEQ='' MANWIDTH=80 MANPATH="$manpath" \
 			"$MAN" --warnings -E UTF-8 -l -Tutf8 -Z "$page" \
 			2>&1 >/dev/null
 	)
