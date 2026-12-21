@@ -26,12 +26,12 @@ audit_log_semanage_message \- log a semanage message
 .SH DESCRIPTION
 
 This function will log a message to the audit system using a predefined
-message format. It should be used for all SE Linux user and role
+message format. It should be used for all SELinux user and role
 manipulation operations. The function parameters are as follows:
 
 .nf
 \fIaudit_fd\fP - The fd returned by audit_open
-\fItype\fP - type of message: AUDIT_ROLE_ASSIGN/REMOVE for changing any SE Linux user or role attributes.
+\fItype\fP - type of message: AUDIT_ROLE_ASSIGN/REMOVE for changing any SELinux user or role attributes.
 \fIpgname\fP - program's name
 op  -  operation. "adding-user", "adding-role", "deleting-user", "deleting-role"
 \fIname\fP - user's account. If not available use NULL.
