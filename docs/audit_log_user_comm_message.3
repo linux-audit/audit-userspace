@@ -20,7 +20,7 @@ This function will log a message to the audit system using a predefined message 
 
 .nf
 \fIaudit_fd\fP - The fd returned by audit_open
-\fItype\fP - type of message, ex: AUDIT_USYS_CONFIG, AUDIT_USER_LOGIN
+\fItype\fP - type of message, e.g. AUDIT_USYS_CONFIG, AUDIT_USER_LOGIN
 \fImessage\fP - the message text being sent
 \fIcomm\fP - the task command name from /proc/self/comm, NULL if unknown
 \fIhostname\fP - the hostname if known, NULL if unknown
