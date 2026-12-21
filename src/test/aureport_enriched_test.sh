@@ -1,6 +1,8 @@
 #!/bin/sh
 # aureport -i has to print the account names an ENRICHED log carries
 # rather than look the ids up on this machine, where they may not exist.
+# The fixture gives auid and uid different names; the file report shows
+# the auid.
 
 aureport=${AUREPORT:-../aureport}
 input=${srcdir:-.}/aureport_enriched.log

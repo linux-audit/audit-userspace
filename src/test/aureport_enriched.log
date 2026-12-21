@@ -1,5 +1,5 @@
-type=SYSCALL msg=audit(1767225600.000:1002): arch=c000003e syscall=59 success=yes exit=0 a0=55d0 a1=55d1 a2=55d2 a3=0 items=1 ppid=1 pid=4300 auid=4242 uid=4242 gid=4343 euid=4242 suid=4242 fsuid=4242 egid=4343 sgid=4343 fsgid=4343 tty=pts0 ses=7 comm="cat" exe="/usr/bin/cat" subj=unconfined key=(null)ARCH=x86_64 SYSCALL=execve AUID="enriched-user" UID="enriched-user" GID="enriched-group" EUID="enriched-user" SUID="enriched-user" FSUID="enriched-user" EGID="enriched-group" SGID="enriched-group" FSGID="enriched-group"
+type=SYSCALL msg=audit(1767225600.000:1002): arch=c000003e syscall=59 success=yes exit=0 a0=55d0 a1=55d1 a2=55d2 a3=0 items=1 ppid=1 pid=4300 auid=4242 uid=4243 gid=4343 euid=4243 suid=4243 fsuid=4243 egid=4343 sgid=4343 fsgid=4343 tty=pts0 ses=7 comm="cat" exe="/usr/bin/cat" subj=unconfined key=(null)ARCH=x86_64 SYSCALL=execve AUID="enriched-user" UID="enriched-uid" GID="enriched-group" EUID="enriched-uid" SUID="enriched-uid" FSUID="enriched-uid" EGID="enriched-group" SGID="enriched-group" FSGID="enriched-group"
 type=CWD msg=audit(1767225600.000:1002): cwd="/home/enriched-user"
 type=PATH msg=audit(1767225600.000:1002): item=0 name="/srv/data/f1" inode=100 dev=08:01 mode=0100755 ouid=4242 ogid=4343 rdev=00:00 nametype=NORMAL cap_fp=0 cap_fi=0 cap_fe=0 cap_fver=0 cap_frootid=0OUID="enriched-user" OGID="enriched-group"
 type=PROCTITLE msg=audit(1767225600.000:1002): proctitle=636174002F7372762F646174612F6631
-type=EOE msg=audit(1767225600.000:1002): 
+type=EOE msg=audit(1767225600.000:1002):
