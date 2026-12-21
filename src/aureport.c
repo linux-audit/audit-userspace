@@ -48,7 +48,6 @@
 
 extern event very_first_event;
 event very_last_event;
-static auparse_state_t *au = NULL;
 static FILE *log_fd = NULL;
 static lol lo;
 static int found = 0;
@@ -101,11 +100,6 @@ int main(int argc, char *argv[])
 	set_allow_links(1); // auditd might have -l flag, aureport should be lenient here
 	(void) umask( umask( 077 ) | 027 );
 	very_first_event.sec = 0;
-	au = auparse_init(AUSOURCE_BUFFER, "");
-	if (au == NULL) {
-		fprintf(stderr, "cannot init parser\n");
-		return 1;
-	}
 	reset_counters();
 
 	/* Load config so we know where logs are and eoe_timeout */
@@ -264,13 +258,12 @@ static void process_event(llist *entries)
 		// If its a single event or SYSCALL load interpretations
 		if ((entries->cnt == 1) ||
 				(entries->head->type == AUDIT_SYSCALL)) {
-			_auparse_load_interpretations(au,
-					entries->head->interp);
+			aulookup_load_interpretations(entries->head->interp);
 		}
 		// This is the per entry action item
 		if (per_event_processing(entries))
 			found = 1;
-		_auparse_free_interpretations(au);
+		aulookup_free_interpretations();
 	}
 }
 

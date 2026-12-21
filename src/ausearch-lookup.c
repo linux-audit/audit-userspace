@@ -200,6 +200,35 @@ static const char *aulookup_ipccall(long ic)
         return NULL;
 } 
 
+/*
+ * aulookup_load_interpretations - load an event's interpretations for
+ * aulookup_syscall and aulookup_uid
+ * @buf: interpretation string of the record, may be NULL
+ *
+ * The lookups read the parser state of this file, so the interpretations
+ * have to be loaded into it rather than into a state of the caller.
+ */
+void aulookup_load_interpretations(const char *buf)
+{
+	if (!interp_init) {
+		au = auparse_init(AUSOURCE_BUFFER, "");
+		if (au == NULL)
+			return;
+		interp_init = 1;
+	}
+	_auparse_load_interpretations(au, buf);
+}
+
+/*
+ * aulookup_free_interpretations - release what
+ * aulookup_load_interpretations loaded
+ */
+void aulookup_free_interpretations(void)
+{
+	if (au)
+		_auparse_free_interpretations(au);
+}
+
 static nvlist uid_nvl;
 static int uid_list_created=0;
 const char *aulookup_uid(uid_t uid, char *buf, size_t size)
