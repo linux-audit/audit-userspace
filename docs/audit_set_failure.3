@@ -25,7 +25,9 @@ Call the panic function. This would be used to prevent use of the machine upon l
 
 .SH "RETURN VALUE"
 
-The return value is <= 0 on error, otherwise it is the netlink sequence id number. This function can have any error that sendto would encounter.
+The return value is <= 0 on error, otherwise it is the netlink sequence id number. This function can have any error that
+.BR sendto (2)
+would encounter.
 
 .SH "SEE ALSO"
 
