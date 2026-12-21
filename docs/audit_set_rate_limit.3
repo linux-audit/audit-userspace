@@ -14,7 +14,9 @@ audit_set_rate_limit will set the maximum number of messages that the kernel wil
 
 .SH "RETURN VALUE"
 
-The return value is <= 0 on error, otherwise it is the netlink sequence id number. This function can have any error that sendto would encounter.
+The return value is <= 0 on error, otherwise it is the netlink sequence id number. This function can have any error that
+.BR sendto (2)
+would encounter.
 
 .SH "SEE ALSO"
 
