@@ -5,7 +5,7 @@ audit_set_pid \- Set audit daemon process ID
 .nf
 .B #include <libaudit.h>
 .PP
-.BI "int audit_set_pid(int " fd ", uint32_t " pid ", rep_wait_t " wmode );"
+.BI "int audit_set_pid(int " fd ", uint32_t " pid ", rep_wait_t " wmode ");"
 .fi
 
 .SH "DESCRIPTION"
@@ -14,9 +14,11 @@ audit_set_pid tells the kernel what the pid is of the audit daemon. The \fIfd\fP
 
 .SH "RETURN VALUE"
 
-The return value is <= 0 on error, otherwise it is the netlink sequence id number. This function can have any error that
+.BR audit_set_pid ()
+returns 1 on success in either wait mode and a negative error code on failure.
+Errors can come from
 .BR sendto (2)
-would encounter.
+or from the kernel's reply.
 
 .SH "SEE ALSO"
 

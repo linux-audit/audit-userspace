@@ -4,11 +4,24 @@ audit_setloginuid \- Set a program's loginuid value
 .SH SYNOPSIS
 .B #include <libaudit.h>
 .sp
-.BI "int audit_setloginuid(uid_t" uid);"
+.BI "int audit_setloginuid(uid_t " uid ");"
 
 .SH "DESCRIPTION"
 
-This function sets the task attribute loginuid with the value of uid. The loginuid value may only be set by programs with the CAP_AUDIT_CONTROL capability. This normally means the root account.
+.BR audit_setloginuid ()
+sets the calling task's loginuid to
+.IR uid .
+Setting an unset loginuid does not require
+.BR CAP_AUDIT_CONTROL .
+Changing or clearing an existing loginuid requires
+.B CAP_AUDIT_CONTROL
+and is subject to the kernel's audit settings.
+If
+.B \%AUDIT_FEATURE_ONLY_UNSET_LOGINUID
+is enabled, the only permitted change is to clear the loginuid.
+If
+.B \%AUDIT_FEATURE_LOGINUID_IMMUTABLE
+is enabled, the kernel prohibits all changes to an existing loginuid.
 .sp
 The loginuid value is part of the task structure and is inherited by child processes. It is used to track what account a user gained system access with. All system entry point programs should set this value right before changing to the uid of the user granted access so that audit events are properly attributed to that user.
 
@@ -19,6 +32,7 @@ This function returns 0 on success and non-zero otherwise.
 .SH "SEE ALSO"
 
 .BR audit_getloginuid (3),
+.BR audit_set_loginuid_immutable (3),
 .BR pam_loginuid (8).
 
 .SH AUTHOR

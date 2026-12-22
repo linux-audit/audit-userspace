@@ -5,7 +5,13 @@ audit_log_user_message \- log a general user message
 .nf
 .B #include <libaudit.h>
 .PP
-.BI "int audit_log_user_message(int " audit_fd ", int " type ", const char *" message ", const char *" hostname ", const char *" addr ", const char *" tty ", int " result )"
+.BI "int audit_log_user_message(int " audit_fd ,
+.BI "                           int " type ,
+.BI "                           const char *" message ,
+.BI "                           const char *" hostname ,
+.BI "                           const char *" addr ,
+.BI "                           const char *" tty ,
+.BI "                           int " result ");"
 .fi
 
 .SH DESCRIPTION
@@ -25,11 +31,23 @@ function instead. The function parameters are as follows:
 
 .SH "RETURN VALUE"
 
-It returns the sequence number which is > 0 on success or <= 0 on error.
+The function returns a positive netlink sequence number on success and a
+negative value on error.
+.PP
+The function returns 0 if
+.I audit_fd
+is negative or the kernel refuses the netlink connection.
+If the kernel returns
+.B EPERM
+and
+.BR \%audit_can_write ()
+returns 0, the function also returns 0.
 
 .SH "ERRORS"
 
-This function returns \-1 on failure. Examine errno for more info.
+Errors from
+.BR sendto (2)
+and the kernel's reply can be returned as negative error numbers.
 
 .SH "SEE ALSO"
 

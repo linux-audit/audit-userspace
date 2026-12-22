@@ -5,12 +5,21 @@ audit_set_backlog_wait_time \- Set the audit backlog wait time
 .nf
 .B #include <libaudit.h>
 .PP
-.BI "int audit_set_backlog_wait_time(int " fd ", uint32_t " bwt );"
+.BI "int audit_set_backlog_wait_time(int " fd ", uint32_t " bwt ");"
 .fi
 
 .SH "DESCRIPTION"
 
-audit_set_backlog_wait_time sets the time that the kernel will wait before attempting to send more audit events on the descriptor given in \fIfd\fP. The \fIbwt\fP parameter specifies the delay in jiffies before attempting to transfer more events when the backlog_limit is reached. This gives the audit daemon a chance to drain the kernel queue. The default value is 60000 or 60 * HZ setting in the kernel.
+.BR audit_set_backlog_wait_time ()
+sets the maximum time the kernel may wait for space in the audit queue
+when the backlog limit is exceeded.
+The argument
+.I fd
+is an open audit netlink socket.
+The argument
+.I bwt
+specifies the timeout in jiffies.  The kernel default is 60 * HZ jiffies
+(60 seconds).  A value of 0 disables waiting.
 
 .SH "RETURN VALUE"
 

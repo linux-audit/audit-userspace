@@ -5,13 +5,25 @@ audit_request_status \- Request status of the audit system
 .nf
 .B #include <libaudit.h>
 .PP
-.BI "int audit_request_status(int " fd );"
+.BI "int audit_request_status(int " fd ");"
 .fi
 
 .SH "DESCRIPTION"
 
 .PP
-audit_request_status requests that the kernel send status structure describing various settings on the descriptor given in \fIfd\fP. The audit_status structure is as follows:
+.BR audit_request_status ()
+requests the kernel's audit status over the audit netlink socket
+.IR fd .
+Use
+.BR audit_get_reply (3)
+to read the reply.  For an
+.B AUDIT_GET
+reply, the
+.I status
+member points to a
+.B struct audit_status
+defined in
+.BR <linux/audit.h> .
 
 .RS
 .ta 4n 10n 24n
@@ -19,13 +31,19 @@ audit_request_status requests that the kernel send status structure describing v
 
 struct audit_status {
    __u32   mask;           /* Bit mask for valid entries */
-   __u32   enabled;        /* 1 = enabled, 0 = disabled */
+   __u32   enabled;        /* 0 = off, 1 = on, 2 = locked */
    __u32   failure;        /* Failure-to-log action */
    __u32   pid;            /* pid of auditd process */
    __u32   rate_limit;     /* messages rate limit (per second) */
    __u32   backlog_limit;  /* waiting messages limit */
    __u32   lost;           /* messages lost */
    __u32   backlog;        /* messages waiting in queue */
+   union {
+      __u32 version;        /* deprecated API version */
+      __u32 feature_bitmap; /* kernel audit features */
+   };
+   __u32   backlog_wait_time;        /* wait limit in jiffies */
+   __u32   backlog_wait_time_actual; /* total jiffies waited */
 };
 .fi
 .ta
