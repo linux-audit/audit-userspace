@@ -25,7 +25,6 @@
 #include "config.h"
 #include <stdio.h>
 #include <string.h>
-#include <ctype.h>
 #include "aureport-scan.h"
 #include "aureport-options.h"
 #include "ausearch-lookup.h"
@@ -36,7 +35,6 @@ static void print_title_detailed(void);
 static void do_summary_output(void);
 static void do_file_summary_output(slist *sptr);
 static void do_string_summary_output(slist *sptr);
-static void do_user_summary_output(slist *sptr);
 static void do_int_summary_output(ilist *sptr);
 static void do_syscall_summary_output(slist *sptr);
 static void do_type_summary_output(ilist *sptr);
@@ -486,8 +484,18 @@ void print_per_event_item(llist *l)
 {
 	char buf[128];
 	char name[64];
+	const char *user;
 	char date[32];
 	struct tm *tv;
+
+	/* Authentication uses uid when acct is absent because failed
+	 * logins may not have a loginuid. Keep each ID with its own name.
+	 */
+	if (report_type == RPT_AUTH)
+		user = aulookup_uid(l->s.uid, l->s.tuid, name, sizeof(name));
+	else
+		user = aulookup_uid(l->s.loginuid, l->s.tauid, name,
+				    sizeof(name));
 
 	// The beginning is common to all reports
 	tv = localtime(&l->e.sec);
@@ -521,18 +529,14 @@ void print_per_event_item(llist *l)
 			break;
 		case RPT_CONFIG:
 			// type auid success event
-			printf("%s %s %s %lu\n",
-				audit_msg_type_to_name(l->head->type),
-				aulookup_uid(l->s.loginuid, name, sizeof(name)),
-				aulookup_success(l->s.success), l->e.serial);
+			printf("%s ", audit_msg_type_to_name(l->head->type));
+			safe_print_string(user, 0);
+			printf(" %s %lu\n", aulookup_success(l->s.success),
+				l->e.serial);
 			break;
 		case RPT_AUTH:
 			// who, addr, terminal, exe, success, event
-			// Special note...uid is used here because that is
-			// the way that the message works. This is because
-			// on failed logins, loginuid is not set.
-			safe_print_string(l->s.acct ? l->s.acct :
-				aulookup_uid(l->s.uid, name, sizeof(name)), 0);
+			safe_print_string(l->s.acct ? l->s.acct : user, 0);
 			printf(" %s %s %s %s %lu\n",
 				l->s.hostname, l->s.terminal,
 				l->s.exe, aulookup_success(l->s.success),
@@ -544,9 +548,7 @@ void print_per_event_item(llist *l)
 			// successful logins. loginuid is not set on failed
 			// logins so acct is used in that situation.
 			safe_print_string(((l->s.success == S_FAILED) &&
-				l->s.acct) ? l->s.acct :
-				aulookup_uid(l->s.loginuid,
-						name, sizeof(name)), 0);
+				l->s.acct) ? l->s.acct : user, 0);
 			printf(" %s %s %s %s %lu\n", 
 				l->s.hostname, l->s.terminal,
 				l->s.exe, aulookup_success(l->s.success),
@@ -554,9 +556,7 @@ void print_per_event_item(llist *l)
 			break;
 		case RPT_ACCT_MOD:
 			// who, addr, terminal, exe, success, event
-			safe_print_string(
-				aulookup_uid(l->s.loginuid, name,
-					sizeof(name)), 0);
+			safe_print_string(user, 0);
 			printf(" %s %s %s %s %s %lu\n",
 				l->s.hostname ? l->s.hostname : "?",
 				l->s.terminal ? l->s.terminal : "?",
@@ -570,8 +570,7 @@ void print_per_event_item(llist *l)
 			printf("%lu %s ",
 				l->e.serial,
 				audit_msg_type_to_name(l->head->type));
-			safe_print_string(aulookup_uid(l->s.loginuid, name, 
-					sizeof(name)), 0);
+			safe_print_string(user, 0);
 			printf(" %s\n",	aulookup_success(l->s.success));
 			break;
 		case RPT_FILE:	// report_detail == D_DETAILED
@@ -592,8 +591,7 @@ void print_per_event_item(llist *l)
 				aulookup_success(l->s.success));
 			safe_print_string(l->s.exe ? l->s.exe : "?", 0);
 			putchar(' ');
-			safe_print_string(aulookup_uid(l->s.loginuid, name,
-					sizeof(name)), 0);
+			safe_print_string(user, 0);
 			printf(" %lu\n", l->e.serial);
 			}
 			break;
@@ -602,8 +600,7 @@ void print_per_event_item(llist *l)
 			printf("%s %s ",
 				l->s.hostname,
 				aulookup_syscall(l,buf,sizeof(buf)));
-			safe_print_string(aulookup_uid(l->s.loginuid, name,
-					sizeof(name)), 0);
+			safe_print_string(user, 0);
 			printf(" %lu\n", l->e.serial);
 			break;
 		case RPT_PID:	// report_detail == D_DETAILED
@@ -611,8 +608,7 @@ void print_per_event_item(llist *l)
 			printf("%u ", l->s.pid);
 			safe_print_string(l->s.exe ? l->s.exe : "?", 0);
 			printf(" %s ", aulookup_syscall(l,buf,sizeof(buf)));
-			safe_print_string(aulookup_uid(l->s.loginuid, name,
-				sizeof(name)), 0);
+			safe_print_string(user, 0);
 			printf(" %lu\n", l->e.serial);
 			break;
 		case RPT_SYSCALL:	// report_detail == D_DETAILED
@@ -621,8 +617,7 @@ void print_per_event_item(llist *l)
 				l->s.pid);
 			safe_print_string(l->s.comm ? l->s.comm : "?", 0);
 			putchar(' ');
-			safe_print_string(aulookup_uid(l->s.loginuid, name,
-				sizeof(name)), 0);
+			safe_print_string(user, 0);
 			printf(" %lu\n", l->e.serial);
 			break;
 		case RPT_TERM:	// report_detail == D_DETAILED
@@ -631,14 +626,12 @@ void print_per_event_item(llist *l)
 				l->s.terminal, l->s.hostname);
 			safe_print_string(l->s.exe, 0);
 			putchar(' ');
-			safe_print_string(aulookup_uid(l->s.loginuid, name,
-				sizeof(name)), 0);
+			safe_print_string(user, 0);
 			printf(" %lu\n", l->e.serial);
 			break;
 		case RPT_USER:	// report_detail == D_DETAILED
 			// who, terminal, host, exe, event
-			safe_print_string(aulookup_uid(l->s.loginuid, name,
-					sizeof(name)), 0);
+			safe_print_string(user, 0);
 			printf(" %s %s ",
 				l->s.terminal ? l->s.terminal : "?",
 				l->s.hostname ? l->s.hostname : "?");
@@ -651,8 +644,7 @@ void print_per_event_item(llist *l)
 			printf(" %s %s ",
 				l->s.terminal ? l->s.terminal : "?",
 				l->s.hostname ? l->s.hostname : "?");
-			safe_print_string(aulookup_uid(l->s.loginuid, name,
-					sizeof(name)), 0);
+			safe_print_string(user, 0);
 			printf(" %lu\n", l->e.serial);
 			break;
 		case RPT_COMM:	// report_detail == D_DETAILED
@@ -661,8 +653,7 @@ void print_per_event_item(llist *l)
 			printf(" %s %s ",
 				l->s.terminal ? l->s.terminal : "?",
 				l->s.hostname ? l->s.hostname : "?");
-			safe_print_string(aulookup_uid(l->s.loginuid, name,
-					sizeof(name)), 0);
+			safe_print_string(user, 0);
 			printf(" %lu\n", l->e.serial);
 			break;
 		case RPT_ANOMALY:	// report_detail == D_DETAILED
@@ -673,8 +664,7 @@ void print_per_event_item(llist *l)
 			printf(" %s %s ",
 				l->s.terminal ? l->s.terminal : "?",
 				l->s.hostname ? l->s.hostname : "?");
-			safe_print_string(aulookup_uid(l->s.loginuid, name,
-					sizeof(name)), 0);
+			safe_print_string(user, 0);
 			printf(" %lu\n", l->e.serial);
 			break;
 		case RPT_RESPONSE:	// report_detail == D_DETAILED
@@ -686,8 +676,8 @@ void print_per_event_item(llist *l)
 			break;
 		case RPT_MAC:
 			// auid type success event
-			printf("%s %s %s %lu\n",
-				aulookup_uid(l->s.loginuid, name, sizeof(name)),
+			safe_print_string(user, 0);
+			printf(" %s %s %lu\n",
 				audit_msg_type_to_name(l->head->type),
 				aulookup_success(l->s.success),
 				l->e.serial);
@@ -708,8 +698,7 @@ void print_per_event_item(llist *l)
 			break;
 		case RPT_CRYPTO:
 			// auid type success event
-			safe_print_string(aulookup_uid(l->s.loginuid, name,
-					sizeof(name)), 0);
+			safe_print_string(user, 0);
 			printf(" %s %s %lu\n",
 				audit_msg_type_to_name(l->head->type),
 				aulookup_success(l->s.success),
@@ -722,8 +711,7 @@ void print_per_event_item(llist *l)
 				aulookup_success(l->s.success));
 			safe_print_string(l->s.exe ? l->s.exe : "?", 0);
 			putchar(' ');
-			safe_print_string(aulookup_uid(l->s.loginuid, name,
-					sizeof(name)), 0);
+			safe_print_string(user, 0);
 			printf(" %lu\n", l->e.serial);
 			break;
 		case RPT_TTY: {
@@ -736,8 +724,7 @@ void print_per_event_item(llist *l)
 				*ch = 0;
 			// event who term sess data
 			printf("%lu ", l->e.serial);
-			safe_print_string(aulookup_uid(l->s.loginuid, name,
-					sizeof(name)), 0);
+			safe_print_string(user, 0);
 			printf(" %s %u ",
 				l->s.terminal ? l->s.terminal : "?",
 				l->s.session_id);
@@ -771,12 +758,13 @@ void print_wrap_up(void)
 			do_type_summary_output(&sd.pids);
 			break;
 		case RPT_AUTH:
-			slist_sort_by_hits(&sd.users);
-			do_user_summary_output(&sd.users);
-			break;
 		case RPT_LOGIN:
+		case RPT_USER:
+			/* Names are resolved before counting. Even a name
+			 * starting with a digit must be printed as recorded.
+			 */
 			slist_sort_by_hits(&sd.users);
-			do_user_summary_output(&sd.users);
+			do_file_summary_output(&sd.users);
 			break;
 		case RPT_ACCT_MOD: /* We will borrow the pid list */
 			ilist_sort_by_hits(&sd.pids);
@@ -805,10 +793,6 @@ void print_wrap_up(void)
 		case RPT_TERM:
 			slist_sort_by_hits(&sd.terms);
 			do_string_summary_output(&sd.terms);
-			break;
-		case RPT_USER:
-			slist_sort_by_hits(&sd.users);
-			do_user_summary_output(&sd.users);
 			break;
 		case RPT_EXE:
 			slist_sort_by_hits(&sd.exes);
@@ -957,33 +941,6 @@ static void do_string_summary_output(slist *sptr)
 	sn=slist_get_cur(sptr);
 	while (sn) {
 		printf("%u  %s\n", sn->hits, sn->str);
-		sn=slist_next(sptr);
-	}
-}
-
-static void do_user_summary_output(slist *sptr)
-{
-	const snode *sn;
-
-	if (sptr->cnt == 0) {
-		printf("<no events of interest were found>\n\n");
-		return;
-	}
-	slist_first(sptr);
-	sn=slist_get_cur(sptr);
-	while (sn) {
-		long uid;
-		char name[64];
-
-		if (sn->str[0] == '-' || isdigit((unsigned char)sn->str[0])) {
-			uid = strtol(sn->str, NULL, 10);
-			printf("%u  ", sn->hits);
-			safe_print_string(aulookup_uid(uid, name,
-				sizeof(name)), 1);
-		} else {
-			printf("%u  ", sn->hits);
-			safe_print_string(sn->str, 1);
-		}
 		sn=slist_next(sptr);
 	}
 }

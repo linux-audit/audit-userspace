@@ -114,6 +114,15 @@ void destroy_counters(void)
         ilist_create(&sd.integ_list);
 }
 
+/* Count the login ID from s using the name from the same record. */
+static void add_loginuid(const search_items *s)
+{
+	char tmp[32];
+
+	slist_add_if_uniq(&sd.users, aulookup_uid(s->loginuid, s->tauid,
+						tmp, sizeof(tmp)));
+}
+
 /* Aggregate counts and key fields for anomaly events.
  * l - pointer to event list
  */
@@ -135,12 +144,8 @@ static void aggregate_anom_item(llist *l)
                 slist_add_if_uniq(&sd.terms, l->s.terminal);
         if (l->s.hostname)
                 slist_add_if_uniq(&sd.hosts, l->s.hostname);
-        if (l->s.loginuid != -2) {
-                char tmp[32];
-
-                aulookup_uid(l->s.loginuid, tmp, sizeof(tmp));
-                slist_add_if_uniq(&sd.users, tmp);
-        }
+	if (l->s.loginuid != -2)
+		add_loginuid(&l->s);
 }
 
 /* Aggregate counts and key fields for anomaly response events.
@@ -164,12 +169,8 @@ static void aggregate_crypto_item(llist *l)
                                 AUDIT_LAST_CRYPTO_MSG))
                 ilist_add_if_uniq(&sd.crypto_list, l->head->type, 0);
 
-        if (l->s.loginuid != -2) {
-                char tmp[32];
-
-                aulookup_uid(l->s.loginuid, tmp, sizeof(tmp));
-                slist_add_if_uniq(&sd.users, tmp);
-        }
+	if (l->s.loginuid != -2)
+		add_loginuid(&l->s);
 }
 
 /* This function will return 0 on no match and 1 on match */
@@ -396,31 +397,16 @@ static int per_event_summary(llist *l)
 			if (list_find_msg(l, AUDIT_USER_AUTH)) {
 				if (l->s.loginuid == -2 && l->s.acct)
 					slist_add_if_uniq(&sd.users, l->s.acct);
-				else {
-					char name[64];
-
-					slist_add_if_uniq(&sd.users,
-						aulookup_uid(l->s.loginuid,
-							name,
-							sizeof(name))
-						);
-				}
+				else
+					add_loginuid(&l->s);
 			} else if (list_find_msg(l, AUDIT_USER_MGMT)) {
 				// Only count the failures
 				if (l->s.success == S_FAILED) {
 					if (l->s.loginuid == -2 && 
 						l->s.acct != NULL)
 					slist_add_if_uniq(&sd.users, l->s.acct);
-					else {
-						char name[64];
-	
-						slist_add_if_uniq(&sd.users,
-							aulookup_uid(
-								l->s.loginuid,
-								name,
-								sizeof(name))
-							);
-					}
+					else
+						add_loginuid(&l->s);
 				}
 			}
 			break;
@@ -428,15 +414,8 @@ static int per_event_summary(llist *l)
 			if (list_find_msg(l, AUDIT_USER_LOGIN)) {
 				if ((int)l->s.loginuid < 0 && l->s.acct)
 					slist_add_if_uniq(&sd.users, l->s.acct);
-				else {
-					char name[64];
-
-					slist_add_if_uniq(&sd.users,
-						aulookup_uid(l->s.loginuid,
-							name,
-							sizeof(name))
-						);
-				}
+				else
+					add_loginuid(&l->s);
 			}
 			break;
 		case RPT_ACCT_MOD: /* We will borrow the pid list */
@@ -483,8 +462,9 @@ static int per_event_summary(llist *l)
 		case RPT_SYSCALL:
 			if (l->s.syscall > 0) {
 				char tmp[32];
-				aulookup_syscall(l, tmp, 32);
-				slist_add_if_uniq(&sd.sys_list, tmp);
+
+				slist_add_if_uniq(&sd.sys_list,
+					aulookup_syscall(l, tmp, sizeof(tmp)));
 			}
 			break;
 		case RPT_TERM:
@@ -492,11 +472,8 @@ static int per_event_summary(llist *l)
 				slist_add_if_uniq(&sd.terms, l->s.terminal);
 			break;
 		case RPT_USER:
-			if (l->s.loginuid != -2) {
-				char tmp[32];
-				aulookup_uid(l->s.loginuid, tmp, 32);
-				slist_add_if_uniq(&sd.users, tmp);
-			}
+			if (l->s.loginuid != -2)
+				add_loginuid(&l->s);
 			break;
 		case RPT_EXE:
 			if (l->s.exe)

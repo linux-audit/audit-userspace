@@ -30,11 +30,6 @@
 #include <linux/net.h>
 #include "ausearch-lookup.h"
 #include "ausearch-options.h"
-#include "ausearch-nvpair.h"
-#include "auparse-idata.h"
-
-static int interp_init = 0;
-static auparse_state_t *au = NULL;
 
 /* This is the name/value pair used by search tables */
 struct nv_pair {
@@ -76,24 +71,13 @@ const char *aulookup_syscall(llist *l, char *buf, size_t size)
 {
 	const char *sys;
 
-	if (!interp_init) {
-		au = auparse_init(AUSOURCE_BUFFER, "");
-		if (au == NULL)
-			return NULL;
-		interp_init = 1;
-	}
-
 	if (report_format <= RPT_DEFAULT) {
 		snprintf(buf, size, "%d", l->s.syscall);
 		return buf;
 	}
 
-	sys = _auparse_lookup_interpretation(au, "syscall");
-	if (sys) {
-		snprintf(buf, size, "%s", sys);
-		free((void *)sys);
-		return buf;
-	}
+	if (l->s.tsyscall)
+		return l->s.tsyscall;
 
 	machine = audit_elf_to_machine(l->s.arch);
 	if (machine < 0)
@@ -200,78 +184,20 @@ static const char *aulookup_ipccall(long ic)
         return NULL;
 } 
 
-static nvlist uid_nvl;
-static int uid_list_created=0;
-const char *aulookup_uid(uid_t uid, char *buf, size_t size)
+/* Return the name resolved with this uid's record, or format the numeric
+ * uid or fallback in buf (size bytes). Only the parser needs a UID cache.
+ */
+const char *aulookup_uid(uid_t uid, const char *name, char *buf, size_t size)
 {
-	const char *name;
-	int rc;
-
-	if (!interp_init) {
-		au = auparse_init(AUSOURCE_BUFFER, "");
-		if (au == NULL)
-			return NULL;
-		interp_init = 1;
-	}
-
-	if (report_format <= RPT_DEFAULT) {
+	if (report_format <= RPT_DEFAULT)
 		snprintf(buf, size, "%d", uid);
-		return buf;
-	}
-	if (uid == -1) {
-		snprintf(buf, size, "unset");
-		return buf;
-	}
-
-	name = _auparse_lookup_interpretation(au, "auid");
-	if (name) {
-		snprintf(buf, size, "%s", name);
-		free((void *)name);
-		return buf;
-	}
-
-	// Check the cache first
-	if (uid_list_created == 0) {
-        search_list_create(&uid_nvl);
-        search_list_clear(&uid_nvl);
-		uid_list_created = 1;
-	}
-	rc = search_list_find_val(&uid_nvl, uid);
-	if (rc) {
-		name = uid_nvl.cur->name;
-	} else {
-		// This getpw use is OK because its for protocol 1 compatibility
-		// Add it to cache
-		struct passwd *pw;
-		pw = getpwuid(uid);
-		if (pw) {
-			nvnode nv;
-
-			nv.name = strdup(pw->pw_name);
-			nv.val = uid;
-			if (nv.name && search_list_append(&uid_nvl, &nv) == 0)
-				name = uid_nvl.cur->name;
-			else {
-				/* search_list_append owns nv.name only on success. */
-				free(nv.name);
-				name = pw->pw_name;
-			}
-		}
-	}
-	if (name != NULL)
-		snprintf(buf, size, "%s", name);
+	else if (name)
+		return name;
+	else if (uid == -1)
+		return "unset";
 	else
 		snprintf(buf, size, "unknown(%d)", uid);
 	return buf;
-}
-
-void aulookup_destroy_uid_list(void)
-{
-	if (uid_list_created == 0)
-		return;
-
-    search_list_clear(&uid_nvl);
-	uid_list_created = 0;
 }
 
 static int is_hex_string(const char *str)

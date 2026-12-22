@@ -74,6 +74,7 @@ typedef struct
   const char *tuid;	// interpreted uid
   const char *teuid;	// interpreted euid
   const char *tauid;	// interpreted auid
+  const char *tsyscall;	// interpreted syscall
 } search_items;
 
 /* This is the node of the linked list. Any data elements that are per

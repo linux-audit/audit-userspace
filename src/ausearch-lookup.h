@@ -36,9 +36,8 @@ const char *aulookup_result(avc_t result);
 const char *aulookup_success(int s);
 const char *aulookup_syscall(llist *l, char *buf, size_t size)
 	__attr_access ((__write_only__, 2, 3));
-const char *aulookup_uid(uid_t uid, char *buf, size_t size)
-	__attr_access ((__write_only__, 2, 3));
-void aulookup_destroy_uid_list(void);
+const char *aulookup_uid(uid_t uid, const char *name, char *buf, size_t size)
+	__attr_access ((__write_only__, 3, 4));
 char *unescape(const char *buf);
 void print_tty_data(const char *val);
 void safe_print_string_n(const char *s, unsigned int len, int ret)

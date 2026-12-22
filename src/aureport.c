@@ -40,8 +40,7 @@
 #include "aureport-options.h"
 #include "aureport-scan.h"
 #include "ausearch-lol.h"
-#include "ausearch-lookup.h"
-#include "auparse-idata.h"
+#include "auparse.h"
 #include "ausearch-parse.h"
 #include "common.h"
 
@@ -101,10 +100,12 @@ int main(int argc, char *argv[])
 	set_allow_links(1); // auditd might have -l flag, aureport should be lenient here
 	(void) umask( umask( 077 ) | 027 );
 	very_first_event.sec = 0;
-	au = auparse_init(AUSOURCE_BUFFER, "");
-	if (au == NULL) {
-		fprintf(stderr, "cannot init parser\n");
-		return 1;
+	if (report_format == RPT_INTERP) {
+		au = auparse_init(AUSOURCE_BUFFER, "");
+		if (au == NULL) {
+			fprintf(stderr, "cannot init parser\n");
+			return 1;
+		}
 	}
 	reset_counters();
 
@@ -132,6 +133,7 @@ int main(int argc, char *argv[])
 		struct stat sb;
 		if (stat(user_file, &sb) == -1) {
 			perror("stat");
+			auparse_destroy(au);
 			return 1;
 		} else {
 			switch (sb.st_mode & S_IFMT) {
@@ -152,19 +154,18 @@ int main(int argc, char *argv[])
 	else
 		rc = process_logs();
 	lol_clear(&lo);
+	auparse_destroy(au);
+	lookup_uid_destroy_list();
 	if (rc)
 		return rc;
 
 	if (!found && report_detail == D_DETAILED && report_type != RPT_TIME) {
 		printf("<no events of interest were found>\n\n");
 		destroy_counters();
-		aulookup_destroy_uid_list();
 		return 1;
 	} else
 		print_wrap_up();
 	destroy_counters();
-	aulookup_destroy_uid_list();
-	lookup_uid_destroy_list();
 	free(user_file);
 	return 0;
 }
@@ -260,18 +261,10 @@ static int process_logs(void)
 
 static void process_event(llist *entries)
 {
-	if (scan(entries)) {
-		// If its a single event or SYSCALL load interpretations
-		if ((entries->cnt == 1) ||
-				(entries->head->type == AUDIT_SYSCALL)) {
-			_auparse_load_interpretations(au,
-					entries->head->interp);
-		}
-		// This is the per entry action item
-		if (per_event_processing(entries))
-			found = 1;
-		_auparse_free_interpretations(au);
-	}
+	/* scan resolves names as it extracts each record's numeric fields. */
+	entries->s.au = au;
+	if (scan(entries) && per_event_processing(entries))
+		found = 1;
 }
 
 static int process_log_fd(const char *filename)

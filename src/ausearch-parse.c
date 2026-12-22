@@ -562,6 +562,17 @@ try_again:
 	return 0;
 }
 
+/* Save the interpretation of field in s while the record supplying the
+ * syscall number is loaded. Later records have their own interpretations.
+ */
+static void lookup_syscall(search_items *s, const char *field)
+{
+	if (s->au && report_format == RPT_INTERP) {
+		free((void *)s->tsyscall);
+		s->tsyscall = _auparse_lookup_interpretation(s->au, field);
+	}
+}
+
 static int parse_syscall(lnode *n, search_items *s)
 {
 	char *ptr, *str, *term;
@@ -607,6 +618,7 @@ static int parse_syscall(lnode *n, search_items *s)
 	if (errno)
 		return 6;
 	*term = ' ';
+	lookup_syscall(s, n->type == AUDIT_SYSCALL ? "syscall" : "uring_op");
 	// get success
 	if (event_success != S_UNSET) {
 		str = strstr(term, "success=");
@@ -2405,6 +2417,7 @@ static int parse_kernel_anom(const lnode *n, search_items *s)
 		if (errno)
 			return 19;
 		*term = ' ';
+		lookup_syscall(s, "syscall");
 	}
 
 	// optionally get res
@@ -2438,7 +2451,10 @@ static int parse_simple_message(const lnode *n, search_items *s)
 		str = strstr(term, "auid=");
 		if (str == NULL && n->type != AUDIT_CONFIG_CHANGE)
 			return 1;
-		if (str) {
+		/* CONFIG_CHANGE may follow SYSCALL. Keep the task's ID
+		 * and its name together regardless of record order.
+		 */
+		if (str && s->loginuid == -2 && !s->tauid) {
 			ptr = str + 5;
 			term = strchr(ptr, ' ');
 			if (term)

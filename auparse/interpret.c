@@ -681,9 +681,8 @@ const char *_auparse_lookup_interpretation(auparse_state_t *au,const char *name)
 	nvlist_first(il);
 	if (nvlist_find_name(il, name)) {
 		n = nvlist_get_cur(il);
-		// This is only called from src/ausearch-lookup.c
-		// it only looks up auid and syscall. One needs
-		// escape, the other does not.
+		// Enriched IDs are quoted or hex encoded. Syscall names
+		// are stored as plain text.
 		if (strstr(name, "id"))
 			return print_escaped(n->interp_val);
 		else

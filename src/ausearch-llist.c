@@ -66,6 +66,7 @@ void list_create(llist *l)
 	l->s.tuid = NULL;
 	l->s.teuid = NULL;
 	l->s.tauid = NULL;
+	l->s.tsyscall = NULL;
 	l->s.exit = 0;
 	l->s.exit_is_set = 0;
 }
@@ -227,6 +228,8 @@ void list_clear(llist* l)
 	l->s.teuid = NULL;
 	free((void *)l->s.tauid);
 	l->s.tauid = NULL;
+	free((void *)l->s.tsyscall);
+	l->s.tsyscall = NULL;
 	l->s.exit = 0;
 	l->s.exit_is_set = 0;
 }
