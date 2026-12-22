@@ -33,9 +33,9 @@ check_PROGRAMS = ilist_test slist_test format_event_test \
 	lol_alloc_test auditctl_key_test auditctl_list_alloc_test \
 	delete_all_alloc_test ausearch_time_test auditctl_rule_file_test
 TESTS = $(check_PROGRAMS) ausearch_options_test.sh ausearch_checkpoint_test.sh \
-	ausearch_avc_short_comm_test.sh
+	ausearch_avc_short_comm_test.sh enriched_interpretations_test.sh
 dist_check_SCRIPTS = ausearch_options_test.sh ausearch_checkpoint_test.sh \
-	ausearch_avc_short_comm_test.sh
+	ausearch_avc_short_comm_test.sh enriched_interpretations_test.sh
 EXTRA_DIST = ausearch_avc_short_comm.log
 ilist_test_LDADD = ${top_builddir}/src/ausearch-int.o
 ilist_test_DEPENDENCIES = ${top_builddir}/src/ausearch-int.o

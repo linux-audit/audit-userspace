@@ -30,24 +30,13 @@
 #include "ausearch-options.h"
 #include "ausearch-parse.h"
 
-extern void ausearch_load_interpretations(const lnode *n);
+extern auparse_state_t *ausearch_get_parser(void);
 
 /* local functions */
 static int strmatch(const char *needle, const char *haystack);
 static int user_match(llist *l);
 static int group_match(llist *l);
 static int context_match(llist *l);
-
-static void load_interpretations(const llist *l)
-{
-	// See if there is any reason to load interpretations
-	if (event_tuid == NULL && event_teuid == NULL && event_tauid == NULL)
-		return;
-
-	// If there is only 1 record load it, or load just the syscall one
-	if ((l->cnt == 1) || (l->head && l->head->type == AUDIT_SYSCALL))
-		ausearch_load_interpretations(l->head);
-}
 
 /*
  * This function performs that matching of search params with the record.
@@ -64,8 +53,8 @@ int match(llist *l)
 	if (start_time == 0 || l->e.sec >= start_time) {
 		if (end_time == 0 || l->e.sec <= end_time) {
 			if (event_id == -1 || event_id == l->e.serial) {
-				// Load interpretations if needed
-				load_interpretations(l);
+				if (event_tuid || event_teuid || event_tauid)
+					l->s.au = ausearch_get_parser();
 
 				// OK - do the heavier checking
 				if (extract_search_items(l)) {

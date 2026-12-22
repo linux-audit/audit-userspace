@@ -36,7 +36,6 @@
 #include "auditd-config.h"
 #include "normalize-internal.h"	// pid list
 
-static int interp_init = 0;
 static auparse_state_t *au = NULL;
 
 /* Local functions */
@@ -63,29 +62,19 @@ static int cur_syscall = -1;
 /* The first syscall argument */
 static unsigned long long a0, a1;
 
-/* tracks state of interpretations */
-static int loaded = 0;
-
-void ausearch_load_interpretations(const lnode *n)
+/* Return the parser shared by name matching and interpreted output.
+ * Each caller loads and releases its own record's interpretations.
+ */
+auparse_state_t *ausearch_get_parser(void)
 {
-	if (loaded == 0) {
-		if (!interp_init) {
-			au = auparse_init(AUSOURCE_BUFFER, "");
-			if (au == NULL)
-				return;
-			interp_init = 1;
+	if (au == NULL) {
+		au = auparse_init(AUSOURCE_BUFFER, "");
+		if (au == NULL) {
+			fprintf(stderr, "cannot init parser\n");
+			exit(1);
 		}
-		_auparse_load_interpretations(au, n->interp);
-		loaded = 1;
 	}
-}
-
-void ausearch_free_interpretations(void)
-{
-	if (loaded && au) {
-		_auparse_free_interpretations(au);
-		loaded = 0;
-	}
+	return au;
 }
 
 /* This function branches to the correct output format */
@@ -253,7 +242,7 @@ no_print:
 	}
 
 	// for each item.
-	ausearch_load_interpretations(n);
+	_auparse_load_interpretations(ausearch_get_parser(), n->interp);
 	found = 0;
 	while (str && *str && (ptr = strchr(str, '='))) {
 		char *name, *val;
@@ -328,7 +317,7 @@ no_print:
 		// print interpreted string
 		report_interpret(name, val, comma, n->type);
 	}
-	ausearch_free_interpretations();
+	_auparse_free_interpretations(au);
 
 	// If nothing found, just print out as is
 	if (!found && ptr == NULL && str)
@@ -871,6 +860,8 @@ static void feed_auparse(llist *l, auparse_callback_ptr callback)
 
 void output_auparse_finish(void)
 {
+	auparse_destroy(au);
+	au = NULL;
 	if (feed_au)
 		auparse_destroy(feed_au);
 	feed_au = NULL;

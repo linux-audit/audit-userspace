@@ -32,6 +32,7 @@
 #include "ausearch-string.h"
 #include "ausearch-avc.h"
 #include "ausearch-common.h"
+#include "auparse.h"
 
 
 typedef struct
@@ -69,6 +70,7 @@ typedef struct
   char *acct;           // account used when uid is invalid
   char *uuid;           // virtual machine unique universal identifier
   char *vmname;         // virtual machine name
+  auparse_state_t *au;	// Borrowed parser for the current record
   const char *tuid;	// interpreted uid
   const char *teuid;	// interpreted euid
   const char *tauid;	// interpreted auid

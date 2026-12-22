@@ -133,6 +133,12 @@ int extract_search_items(llist *l)
 	n = list_get_cur(l);
 	if (n) {
 		do {
+			/* The same field can have different meanings in two
+			 * records of one event, such as CONFIG_CHANGE and
+			 * SYSCALL. Resolve it while parsing its own record.
+			 */
+			if (s->au && n->interp)
+				_auparse_load_interpretations(s->au, n->interp);
 			switch (n->type) {
 			case AUDIT_SYSCALL:
 			case AUDIT_URINGOP:
@@ -238,6 +244,8 @@ int extract_search_items(llist *l)
 						n->type);
 				break;
 			}
+			if (s->au && n->interp)
+				_auparse_free_interpretations(s->au);
 			if (event_debug && ret)
 				fprintf(stderr,
 					"Malformed event skipped, rc=%d. %s\n",
@@ -252,22 +260,14 @@ int extract_search_items(llist *l)
  */
 static nvlist uid_nvl;
 static int uid_list_created=0;
-static int interp_init = 0;
-static auparse_state_t *au = NULL;
-static const char *lookup_uid(const char *field, uid_t uid)
+static const char *lookup_uid(auparse_state_t *au, const char *field, uid_t uid)
 {
-	const char *value;
+	if (au) {
+		const char *value = _auparse_lookup_interpretation(au, field);
 
-	if (!interp_init) {
-		au = auparse_init(AUSOURCE_BUFFER, "");
-		if (au == NULL)
-			return NULL;
-		interp_init = 1;
+		if (value)
+			return value;
 	}
-
-	value = _auparse_lookup_interpretation(au, field);
-	if (value)
-		return value;
 	if (uid == 0)
 		return strdup("root");
 	else if (uid == -1)
@@ -365,7 +365,7 @@ static int parse_task_info(lnode *n, search_items *s)
 			return 21;
 		*term = ' ';
 		if (s->tauid) free((void *)s->tauid);
-		s->tauid = lookup_uid("auid", s->loginuid);
+		s->tauid = lookup_uid(s->au, "auid", s->loginuid);
 	}
 	// optionally get uid
 	if (event_uid != -1 || event_tuid) {
@@ -389,7 +389,7 @@ try_again:
 			return 24;
 		*term = ' ';
 		if (s->tuid) free((void *)s->tuid);
-		s->tuid = lookup_uid("uid", s->uid);
+		s->tuid = lookup_uid(s->au, "uid", s->uid);
 	}
 
 	// optionally get gid
@@ -424,7 +424,7 @@ try_again:
 		if (errno)
 			return 30;
 		*term = ' ';
-		s->teuid = lookup_uid("euid", s->euid);
+		s->teuid = lookup_uid(s->au, "euid", s->euid);
 	}
 
 	// egid
@@ -993,7 +993,7 @@ static int parse_user(const lnode *n, search_items *s, anode *avc)
 		if (errno)
 			return 6;
 		*term = ' ';
-		s->tuid = lookup_uid("uid", s->uid);
+		s->tuid = lookup_uid(s->au, "uid", s->uid);
 	}
 	// optionally get loginuid
 	if (event_loginuid != -2 || event_tauid) {
@@ -1014,7 +1014,7 @@ static int parse_user(const lnode *n, search_items *s, anode *avc)
 		if (errno)
 			return 9;
 		*term = ' ';
-		s->tauid = lookup_uid("auid", s->loginuid);
+		s->tauid = lookup_uid(s->au, "auid", s->loginuid);
 	}
 	// ses
 	if (event_session_id != -2 ) {
@@ -1225,7 +1225,7 @@ try_again:
 				return 15;
 			*term = saved;
 			if (s->tuid) free((void *)s->tuid);
-			s->tuid = lookup_uid("uid", s->uid);
+			s->tuid = lookup_uid(s->au, "uid", s->uid);
 		}
 	}
 skip:
@@ -1482,7 +1482,7 @@ static int parse_login(const lnode *n, search_items *s)
 		if (errno)
 			return 6;
 		*term = ' ';
-		s->tuid = lookup_uid("uid", s->uid);
+		s->tuid = lookup_uid(s->au, "uid", s->uid);
 	}
 	// optionally get subj
 	if (event_subject) {
@@ -1530,7 +1530,7 @@ static int parse_login(const lnode *n, search_items *s)
 			return 8;
 		if (term)
 			*term = ' ';
-		s->tauid = lookup_uid("auid", s->loginuid);
+		s->tauid = lookup_uid(s->au, "auid", s->loginuid);
 	}
 
 	// success
@@ -1605,7 +1605,7 @@ static int parse_daemon1(const lnode *n, search_items *s)
 		if (errno)
 			return 3;
 		*term = saved;
-		s->tauid = lookup_uid("auid", s->loginuid);
+		s->tauid = lookup_uid(s->au, "auid", s->loginuid);
 	}
 
 	// pid
@@ -1627,7 +1627,7 @@ static int parse_daemon1(const lnode *n, search_items *s)
 	}
 
 	// uid - optional
-	if (event_uid != -1) {
+	if (event_uid != -1 || event_tuid) {
 		// As the uid= field may happen in different orders, e.g. both before
 		// and after pid=, let us search for the uid from the beginning.
 		term = mptr;
@@ -1644,6 +1644,7 @@ static int parse_daemon1(const lnode *n, search_items *s)
 			if (errno)
 				return 8;
 			*term = saved;
+			s->tuid = lookup_uid(s->au, "uid", s->uid);
 		}
 	}
 
@@ -1905,7 +1906,7 @@ static int parse_integrity(const lnode *n, search_items *s)
 			if (errno)
 				return 4;
 			*term = ' ';
-			s->tuid = lookup_uid("uid", s->uid);
+			s->tuid = lookup_uid(s->au, "uid", s->uid);
 		}
 	}
 
@@ -1923,7 +1924,7 @@ static int parse_integrity(const lnode *n, search_items *s)
 			if (errno)
 				return 6;
 			*term = ' ';
-			s->tauid = lookup_uid("auid", s->loginuid);
+			s->tauid = lookup_uid(s->au, "auid", s->loginuid);
 		}
 	}
 
@@ -2240,7 +2241,7 @@ static int parse_kernel_anom(const lnode *n, search_items *s)
 			*term = ' ';
 		else
 			term = ptr;
-		s->tauid = lookup_uid("auid", s->loginuid);
+		s->tauid = lookup_uid(s->au, "auid", s->loginuid);
 	}
 
 	// optionally get uid
@@ -2257,7 +2258,7 @@ static int parse_kernel_anom(const lnode *n, search_items *s)
 			if (errno)
 				return 4;
 			*term = ' ';
-			s->tuid = lookup_uid("uid", s->uid);
+			s->tuid = lookup_uid(s->au, "uid", s->uid);
 		}
 	}
 
@@ -2450,7 +2451,7 @@ static int parse_simple_message(const lnode *n, search_items *s)
 				*term = ' ';
 			else
 				term = ptr;
-			s->tauid = lookup_uid("auid", s->loginuid);
+			s->tauid = lookup_uid(s->au, "auid", s->loginuid);
 		}
 	}
 
@@ -2616,7 +2617,7 @@ static int parse_tty(const lnode *n, search_items *s)
 			if (errno)
 				return 4;
 			*term = ' ';
-			s->tuid = lookup_uid("uid", s->uid);
+			s->tuid = lookup_uid(s->au, "uid", s->uid);
 		}
 	}
 
@@ -2637,7 +2638,7 @@ static int parse_tty(const lnode *n, search_items *s)
 			*term = ' ';
 		else
 			term = ptr;
-		s->tauid = lookup_uid("auid", s->loginuid);
+		s->tauid = lookup_uid(s->au, "auid", s->loginuid);
 	}
 
 	// ses
@@ -2783,7 +2784,7 @@ static int parse_kernel(lnode *n, search_items *s)
 		} else
 			s->uid = 0;
 		if (s->tuid) free((void *)s->tuid);
-		s->tuid = lookup_uid("uid", s->uid);
+		s->tuid = lookup_uid(s->au, "uid", s->uid);
 	}
 	// optionally get loginuid if not already filled
 	if ((s->loginuid == -2 && !s->tauid) && (event_loginuid != -2 || event_tauid)) {
@@ -2802,7 +2803,7 @@ static int parse_kernel(lnode *n, search_items *s)
 		} else
 			s->loginuid = (uid_t)-1;
 		if (s->tauid) free((void *)s->tauid);
-		s->tauid = lookup_uid("auid", s->loginuid);
+		s->tauid = lookup_uid(s->au, "auid", s->loginuid);
 	}
 	// optionally get tty if not already filled
 	if (!s->terminal && event_terminal) {

@@ -62,6 +62,7 @@ void list_create(llist *l)
 	l->s.session_id = -2;
 	l->s.uuid = NULL;
 	l->s.vmname = NULL;
+	l->s.au = NULL;
 	l->s.tuid = NULL;
 	l->s.teuid = NULL;
 	l->s.tauid = NULL;
@@ -219,6 +220,7 @@ void list_clear(llist* l)
 	l->s.uuid = NULL;
 	free(l->s.vmname);
 	l->s.vmname = NULL;
+	l->s.au = NULL;
 	free((void *)l->s.tuid);
 	l->s.tuid = NULL;
 	free((void *)l->s.teuid);

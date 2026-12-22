@@ -69,7 +69,6 @@ extern int force_logs;
 static int userfile_is_dir = 0;
 extern int match(llist *l);
 extern void output_event(llist *l);
-extern void ausearch_free_interpretations(void);
 extern void output_auparse_finish(void);
 
 /*
@@ -559,7 +558,6 @@ static int process_log_fd(void)
 				return 4;	/* no memory */
 			}
 		}
-		ausearch_free_interpretations();
 		list_clear(entries);
 		free(entries);
 	} while (ret == 0);
