@@ -2,17 +2,23 @@
 .SH NAME
 auparse_get_field_int \- get current field's value as an int
 .SH "SYNOPSIS"
+.nf
 .B #include <auparse.h>
-.sp
-.BI "int auparse_get_field_int(auparse_state_t *" au);"
+.PP
+.BI "int auparse_get_field_int(const auparse_state_t *" au ");"
+.fi
 
 .SH "DESCRIPTION"
-
-auparse_get_field_int allows access to the value as an int of the current field of the current record in the current event.
+.BR auparse_get_field_int ()
+converts the current field value to an integer in base 10.
 
 .SH "RETURN VALUE"
-
-Returns \-1 if there is an error with errno set appropriately or the value if errno is zero.
+On success, the function returns the converted value and sets
+.I errno
+to zero.
+On error, it returns \-1 and sets
+.I errno
+to a nonzero value.
 
 .SH "SEE ALSO"
 

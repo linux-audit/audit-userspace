@@ -2,13 +2,16 @@
 .SH NAME
 auparse_next_event \- get the next event
 .SH "SYNOPSIS"
+.nf
 .B #include <auparse.h>
-.sp
-.BI "int auparse_next_event(auparse_state_t *" au);"
+.PP
+.BI "int auparse_next_event(auparse_state_t *" au ");"
+.fi
 
 .SH "DESCRIPTION"
 
-auparse_next_event will position the cursors at the first field of the first record of the next event in a file or buffer. It does not skip events or honor any search criteria that may be stored.
+.BR auparse_next_event ()
+will position the cursors at the first field of the first record of the next event in a file or buffer. It does not skip events or honor any search criteria that may be stored.
 
 .SH "RETURN VALUE"
 

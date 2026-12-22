@@ -2,13 +2,25 @@
 .SH NAME
 audit_update_watch_perms \- update permissions field of watch command
 .SH "SYNOPSIS"
+.nf
 .B #include <libaudit.h>
-.sp
-.BI "int audit_update_watch_perms(struct audit_rule_data *" rule, int" perms);"
+.PP
+.BI "int audit_update_watch_perms(struct audit_rule_data *" rule ,
+.BI "                             int " perms ");"
+.fi
 
 .SH "DESCRIPTION"
-
-audit_update_watch_perms adds the permission checks to a watch command that is being built. The perms are a bitwise or'ing of: AUDIT_PERM_EXEC, AUDIT_PERM_WRITE, AUDIT_PERM_READ, AUDIT_PERM_ATTR.
+.BR audit_update_watch_perms ()
+sets the permissions to watch in
+.IR rule .
+The argument
+.I perms
+is a bitwise OR of
+.BR AUDIT_PERM_EXEC ,
+.BR AUDIT_PERM_WRITE ,
+.BR AUDIT_PERM_READ ,
+and
+.BR AUDIT_PERM_ATTR .
 
 .SH "RETURN VALUE"
 

@@ -13,15 +13,24 @@ audit_log_user_command \- log a user command
 .fi
 
 .SH DESCRIPTION
-This function will log a command to the audit system using a predefined message format. It encodes the command as the audit system expects for untrusted strings. This function should be used by all apps need to record commands. The function parameters are as follows:
-
-.nf
-\fIaudit_fd\fP - The fd returned by audit_open
-\fItype\fP - type of message, e.g. AUDIT_USER_CMD
-\fIcommand\fP - the command being logged
-\fItty\fP - The tty of the user, if NULL will attempt to figure out
-\fIresult\fP - 1 is "success" and 0 is "failed"
-.fi
+This function will log a command to the audit system using a predefined message format. It encodes the command as the audit system expects for untrusted strings. This function should be used by all applications that need to record commands.
+.TP
+.I audit_fd
+The file descriptor returned by
+.BR audit_open (3).
+.TP
+.I type
+The message type, for example
+.BR AUDIT_USER_CMD .
+.TP
+.I command
+The command to log.
+.TP
+.I tty
+The user's terminal.  Pass NULL to have the library try to determine it.
+.TP
+.I result
+A nonzero value for success or 0 for failure.
 
 .SH "RETURN VALUE"
 

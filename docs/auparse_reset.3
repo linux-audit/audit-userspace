@@ -2,13 +2,16 @@
 .SH NAME
 auparse_reset \- reset audit parser instance
 .SH "SYNOPSIS"
+.nf
 .B #include <auparse.h>
-.sp
-.BI "int auparse_reset(auparse_state_t *" au);"
+.PP
+.BI "int auparse_reset(auparse_state_t *" au ");"
+.fi
 
 .SH "DESCRIPTION"
 
-auparse_reset resets all internal cursors to the beginning. It closes files, descriptors, and frees memory buffers.
+.BR auparse_reset ()
+resets all internal cursors to the beginning. It closes files, descriptors, and frees memory buffers.
 
 .SH "RETURN VALUE"
 

@@ -5,15 +5,43 @@ audit_get_reply \- Get the audit system's reply
 .nf
 .B #include <libaudit.h>
 .PP
-.BI "int audit_get_reply(int " fd ", struct audit_reply *" rep ", reply_t " block ", int " peek );"
+.BI "int audit_get_reply(int " fd ,
+.BI "                    struct audit_reply *" rep ,
+.BI "                    reply_t " block ,
+.BI "                    int " peek ");"
 .fi
 
 .SH "DESCRIPTION"
-This function gets the next data packet sent on the audit netlink socket. This function is usually called after sending a command to the audit system. \fIfd\fP should be an open file descriptor returned by audit_open. \fIrep\fP should be a data structure to put the reply in. \fIblock\fP is of type reply_t which is either: GET_REPLY_BLOCKING and GET_REPLY_NONBLOCKING. \fIpeek\fP, if non-zero, gets the data without dequeueing it from the netlink socket.
+.BR audit_get_reply ()
+reads the next reply from the audit netlink socket
+.I fd
+returned by
+.BR audit_open (3)
+and stores it in
+.IR rep .
+Set
+.I block
+to
+.B \%GET_REPLY_BLOCKING
+or
+.BR \%GET_REPLY_NONBLOCKING .
+Set
+.I peek
+to
+.B MSG_PEEK
+to leave the reply in the socket queue, or to 0 to consume it.
 
 .SH "RETURN VALUE"
-
-This function returns \-errno on error, 0 if error response received, and positive value on success.
+On success, the function returns the number of bytes received.
+For a reply of type
+.BR NLMSG_ERROR ,
+.I rep\->error\->error
+is zero for an acknowledgment or a negative error number for a failure.
+On failure, the function returns a negative error number.
+If
+.BR recvfrom (2)
+fails, the return value is
+.RI \- errno .
 
 .SH "SEE ALSO"
 

@@ -1,16 +1,17 @@
 .TH "AUDIT_OPEN" "3" "Oct 2006" "Red Hat" "Linux Audit API"
 .SH NAME
-audit_open \- Open a audit netlink socket connection
+audit_open \- open an audit netlink socket connection
 .SH "SYNOPSIS"
 .nf
 .B #include <libaudit.h>
 .PP
-.BI "int audit_open(void);"
+.B int audit_open(void);
 .fi
 
 .SH "DESCRIPTION"
 
-audit_open creates a NETLINK_AUDIT socket for communication with the kernel part of the Linux Audit Subsystem. The audit system uses the ACK feature of netlink. This means that every message to the kernel will return a netlink status packet even if the operation succeeds.
+.BR audit_open ()
+creates a NETLINK_AUDIT socket for communication with the kernel part of the Linux Audit Subsystem. The audit system uses the ACK feature of netlink. This means that every message to the kernel will return a netlink status packet even if the operation succeeds.
 
 .SH "RETURN VALUE"
 

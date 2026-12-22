@@ -11,7 +11,13 @@ merged file in \fI/etc/audit/audit.rules\fP. Component audit rule files, must
 end in \fI.rules\fP in order to be processed. All other files in
 \fI/etc/audit/rules.d\fP are ignored.
 .P
-The files are concatenated in order, based on their natural sort (see -v option of ls(1)) and stripped of empty and comment (#) lines.
+The files are concatenated in natural sort order (see the
+.B \-v
+option of
+.BR ls (1)).
+Empty lines and comments beginning with
+.B #
+are removed.
 .P
 The last processed -\fID\fP directive without an option, if present, is always
 emitted as the first line in the resultant file. Those with an option are
@@ -27,14 +33,17 @@ The generated file is only copied to \fI/etc/audit/audit.rules\fP, if it differs
 .SH OPTIONS
 .TP
 .B \-\-check
-test if rules have changed and need updating without overwriting audit.rules.
+test if rules have changed and need updating without overwriting
+.IR audit.rules .
 .TP
 .B \-\-load
 load old or newly built rules into the kernel.
 
 .SH FILES
-/etc/audit/rules.d/
-/etc/audit/audit.rules
+.nf
+.I /etc/audit/rules.d/
+.I /etc/audit/audit.rules
+.fi
 .SH "SEE ALSO"
 .BR audit.rules (7),
 .BR auditctl (8),

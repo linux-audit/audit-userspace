@@ -10,7 +10,8 @@ audit_set_rate_limit \- Set audit rate limit
 
 .SH "DESCRIPTION"
 
-audit_set_rate_limit will set the maximum number of messages that the kernel will send per second. This can be used to throttle the rate if systems become unresponsive. Of course the trade off is that events will be dropped. The \fIlimit\fP argument controls how many messages may be sent each second. The default value is 0, meaning no limit.
+.BR audit_set_rate_limit ()
+will set the maximum number of messages that the kernel will send per second. This can be used to throttle the rate if systems become unresponsive. Of course the trade off is that events will be dropped. The \fIlimit\fP argument controls how many messages may be sent each second. The default value is 0, meaning no limit.
 
 .SH "RETURN VALUE"
 

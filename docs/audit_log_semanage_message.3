@@ -27,26 +27,61 @@ audit_log_semanage_message \- log a semanage message
 
 This function will log a message to the audit system using a predefined
 message format. It should be used for all SELinux user and role
-manipulation operations. The function parameters are as follows:
-
-.nf
-\fIaudit_fd\fP - The fd returned by audit_open
-\fItype\fP - type of message: AUDIT_ROLE_ASSIGN/REMOVE for changing any SELinux user or role attributes.
-\fIpgname\fP - program's name
-op  -  operation. "adding-user", "adding-role", "deleting-user", "deleting-role"
-\fIname\fP - user's account. If not available use NULL.
-id  -  uid that the operation is being performed on. This is used only when name is NULL.
-\fInew_seuser\fP - the new seuser that the login user is getting
-\fInew_role\fP - the new_role that the login user is getting
-\fInew_range\fP - the new mls range that the login user is getting
-\fIold_seuser\fP - the old seuser that the login user had
-\fIold_role\fP - the old role that the login user had
-\fIold_range\fP - the old mls range that the login user had
-\fIhost\fP - The hostname if known
-\fIaddr\fP - The network address of the user
-tty  - The tty of the user
-\fIresult\fP - 1 is "success" and 0 is "failed"
-.fi
+manipulation operations.
+.TP
+.I audit_fd
+The file descriptor returned by
+.BR audit_open (3).
+.TP
+.I type
+The message type, either
+.B AUDIT_ROLE_ASSIGN
+or
+.BR AUDIT_ROLE_REMOVE .
+.TP
+.I pgname
+The name of the program.
+.TP
+.I op
+The operation, such as adding-user, adding-role, deleting-user or deleting-role.
+.TP
+.I name
+The account name, or NULL if unknown.
+.TP
+.I id
+The user ID of the account.  Used only when
+.I name
+is NULL or empty.
+.TP
+.I new_seuser
+The login user's new SELinux user.
+.TP
+.I new_role
+The login user's new role.
+.TP
+.I new_range
+The login user's new MLS range.
+.TP
+.I old_seuser
+The login user's previous SELinux user.
+.TP
+.I old_role
+The login user's previous role.
+.TP
+.I old_range
+The login user's previous MLS range.
+.TP
+.I host
+The host name, or NULL if unknown.
+.TP
+.I addr
+The user's network address, or NULL if unknown.
+.TP
+.I tty
+The user's terminal.  Pass NULL to have the library try to determine it.
+.TP
+.I result
+A nonzero value for success or 0 for failure.
 
 .SH "RETURN VALUE"
 

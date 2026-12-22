@@ -8,7 +8,8 @@ audit_request_signal_info \- Request signal info for the audit system
 
 .SH "DESCRIPTION"
 
-audit_request_signal_info requests that the kernel send information about the sender of a signal to the audit daemon. The signal info structure is as follows:
+.BR audit_request_signal_info ()
+requests that the kernel send information about the sender of a signal to the audit daemon. The signal info structure is as follows:
 
 .nf
 struct audit_sig_info {

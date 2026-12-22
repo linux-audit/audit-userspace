@@ -10,7 +10,24 @@ audit_set_pid \- Set audit daemon process ID
 
 .SH "DESCRIPTION"
 
-audit_set_pid tells the kernel what the pid is of the audit daemon. The \fIfd\fP argument is an open descriptor to the audit netlink socket. When \fIpid\fP is set to 0, the kernel will log all events to syslog. Otherwise it will try to send events to the netlink connection that has the same \fIpid\fP given by this function. If for some reason the process goes away, the kernel will automatically set the value to 0 itself. Usually this function is called by the audit daemon and not an external program. If \fIwmode\fP is WAIT_YES, the function will wait for an ACK from the kernel.
+.BR audit_set_pid ()
+registers the audit daemon's process ID
+.I pid
+and audit netlink socket
+.I fd
+with the kernel so the daemon can receive audit events.
+The daemon sets
+.I pid
+to 0 to unregister itself.
+.PP
+If
+.I wmode
+is
+.BR WAIT_YES ,
+the function checks for an additional reply after sending the request.
+With
+.BR WAIT_NO ,
+it skips this check.
 
 .SH "RETURN VALUE"
 

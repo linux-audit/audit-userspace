@@ -1,6 +1,6 @@
 .TH "AUDIT_SET_FAILURE" "3" "June 2015" "Red Hat" "Linux Audit API"
 .SH NAME
-audit_set_failure \- Set audit failure flag
+audit_set_failure \- set audit failure flag
 .SH "SYNOPSIS"
 
 .B #include <libaudit.h>
@@ -8,20 +8,25 @@ audit_set_failure \- Set audit failure flag
 .BI "int audit_set_failure(int " fd ", uint32_t " failure ");"
 
 .SH "DESCRIPTION"
-
-audit_set_failure sets the action that the kernel will perform when the backlog limit is reached or when it encounters an error and cannot proceed. Possible values are:
-
+.BR audit_set_failure ()
+sets the kernel's response to audit failures, such as the loss of an
+audit record.  The argument
+.I fd
+is an open audit netlink socket.
+The argument
+.I failure
+selects one of the following actions.
 .TP
-0 - AUDIT_FAIL_SILENT
-Do nothing, report nothing, skip logging the record and continue.
-
+.B AUDIT_FAIL_SILENT (0)
+Take no further action.
 .TP
-1 - AUDIT_FAIL_PRINTK [default]
-Log the audit record using printk which will cause subsequent events to get written to syslog.
-
+.B AUDIT_FAIL_PRINTK (1, default)
+Use
+.BR printk ()
+to write a rate-limited diagnostic to the kernel log.
 .TP
-2 - AUDIT_FAIL_PANIC
-Call the panic function. This would be used to prevent use of the machine upon loss of audit events.
+.B AUDIT_FAIL_PANIC (2)
+Trigger a kernel panic.
 
 .SH "RETURN VALUE"
 
@@ -35,6 +40,12 @@ would encounter.
 .BR audit_open (3),
 .BR auditd (8),
 .BR auditctl (8).
+.PP
+.na
+.UR https://docs.kernel.org/core-api/printk-basics.html
+Message logging with printk
+.UE
+.ad
 
 .SH AUTHOR
 Steve Grubb

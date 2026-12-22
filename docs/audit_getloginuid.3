@@ -5,19 +5,28 @@ audit_getloginuid \- Get a program's loginuid value
 .nf
 .B #include <libaudit.h>
 .PP
-.BI "uid_t audit_getloginuid(void);"
+.B uid_t audit_getloginuid(void);
 .fi
 
 .SH DESCRIPTION
 This function returns the task attribute loginuid.
 
 .SH "RETURN VALUE"
-
-This function returns the loginuid value if it was set. It will return a \-1 if loginuid was unset. However, since uid_t is an unsigned type, you will see the converted value instead of \-1.
+The function returns the loginuid of the calling task.
+If the loginuid is unset or an error occurs, it returns
+.BR "(uid_t) \-1" .
+Check
+.I errno
+to distinguish an unset loginuid (zero) from an error (nonzero).
 
 .SH "ERRORS"
-
-This function returns \-1 on failure. However, in the event of a real error, errno would be set. The function can set errno based on failures of open, read, or strtoul.
+The function can set
+.I errno
+on failure of
+.BR open (2),
+.BR read (2)
+or
+.BR strtol (3).
 
 .SH "SEE ALSO"
 

@@ -2,12 +2,16 @@
 .SH NAME
 auparse_first_record \- reposition record cursor
 .SH "SYNOPSIS"
+.nf
 .B #include <auparse.h>
-.sp
-.BI "int auparse_first_record(auparse_state_t *" au);"
+.PP
+.BI "int auparse_first_record(auparse_state_t *" au ");"
+.fi
 
 .SH "DESCRIPTION"
-auparse_first_record repositions the internal cursors of the parsing library to point to the first field of the first record in the current event.
+.BR auparse_first_record ()
+selects the first record of the current event and positions the field
+cursor at its first field.
 
 .SH "RETURN VALUE"
 

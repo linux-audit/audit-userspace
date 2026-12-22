@@ -2,21 +2,26 @@
 .SH NAME
 auparse_get_type \- get record's type
 .SH "SYNOPSIS"
+.nf
 .B #include <auparse.h>
-.sp
-.BI "int auparse_get_type(const auparse_state_t *" au);"
+.PP
+.BI "int auparse_get_type(const auparse_state_t *" au ");"
+.fi
 
 .SH "DESCRIPTION"
 
-auparse_get_type will return the integer value for the current record of the current event.
+.BR auparse_get_type ()
+will return the integer value for the current record of the current event.
 
 .SH "RETURN VALUE"
 
-auparse_get_type returns 0 if an error occurs; otherwise, the record's type.
+.BR auparse_get_type ()
+returns 0 if an error occurs; otherwise, the record's type.
 
 .SH "SEE ALSO"
 
-.BR auparse_get_type_name (3), auparse_next_record (3).
+.BR auparse_get_type_name (3),
+.BR auparse_next_record (3).
 
 .SH AUTHOR
 Steve Grubb

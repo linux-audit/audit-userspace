@@ -5,12 +5,17 @@ audit_detect_machine \- Detects the current machine type
 .nf
 .B #include <libaudit.h>
 .PP
-.BI "int audit_detect_machine(void);"
+.B int audit_detect_machine(void);
 .fi
 
 .SH "DESCRIPTION"
-
-audit_detect_machine queries uname and converts the kernel machine string to an enum value defined in machine_t. The machine type is needed for any use of the audit_name_to_syscall function.
+.BR audit_detect_machine ()
+calls
+.BR uname (2)
+and converts the machine name to a
+.I machine_t
+value for use with functions such as
+.BR audit_name_to_syscall (3).
 
 .SH "RETURN VALUE"
 
@@ -18,7 +23,7 @@ Returns \-1 if an error occurs; otherwise, the return value is the machine's typ
 
 .SH "SEE ALSO"
 
-.BR uname (3),
+.BR uname (2),
 .BR audit_name_to_syscall (3).
 
 .SH AUTHOR

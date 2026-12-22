@@ -16,19 +16,37 @@ audit_log_user_comm_message \- log a user message from a console app
 .fi
 
 .SH DESCRIPTION
-This function will log a message to the audit system using a predefined message format. This function should be used by all non-ELF console apps that do not manipulate accounts, groups, or need to log execution of a script. An example would be a Python script recording an event. The function parameters are as follows:
-
-.nf
-\fIaudit_fd\fP - The fd returned by audit_open
-\fItype\fP - type of message, e.g. AUDIT_USYS_CONFIG, AUDIT_USER_LOGIN
-\fImessage\fP - the message text being sent
-\fIcomm\fP - the task command name from /proc/self/comm, NULL if unknown
-\fIhostname\fP - the hostname if known, NULL if unknown
-\fIaddr\fP - The network address of the user, NULL if unknown
-\fItty\fP - The tty of the user, if NULL will attempt to figure out
-\fIresult\fP - 1 is "success" and 0 is "failed"
-.fi
-
+This function will log a message to the audit system using a predefined message format. This function should be used by all non-ELF console apps that do not manipulate accounts, groups, or need to log execution of a script. An example would be a Python script recording an event.
+.TP
+.I audit_fd
+The file descriptor returned by
+.BR audit_open (3).
+.TP
+.I type
+The message type, for example
+.B AUDIT_USYS_CONFIG
+or
+.BR AUDIT_USER_LOGIN .
+.TP
+.I message
+The message text.
+.TP
+.I comm
+The task command name.  Pass NULL to read it from
+.IR /proc/self/comm .
+.TP
+.I hostname
+The host name, or NULL if unknown.
+.TP
+.I addr
+The user's network address, or NULL if unknown.
+.TP
+.I tty
+The user's terminal.  Pass NULL to have the library try to determine it.
+.TP
+.I result
+A nonzero value for success or 0 for failure.
+.PP
 The kernel task command name is limited to 15 bytes because
 .B TASK_COMM_LEN
 is 16 bytes including the terminating null byte. A non-NULL

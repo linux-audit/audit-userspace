@@ -2,17 +2,23 @@
 .SH NAME
 auparse_find_field_next \- find next occurrence of field name
 .SH "SYNOPSIS"
+.nf
 .B #include <auparse.h>
-.sp
-.BI "const char * auparse_find_field_next(const auparse_state_t *" au);"
+.PP
+.BI "const char *auparse_find_field_next(auparse_state_t *" au ");"
+.fi
 
 .SH "DESCRIPTION"
-
-auparse_find_field_next finds the next occurrence of the previously stored field name. It will scan until it reaches the last record of the current event.
+.BR auparse_find_field_next ()
+searches the current event for the next occurrence of the field
+name saved by
+.BR auparse_find_field (3).
 
 .SH "RETURN VALUE"
-
-Returns NULL field not found. If an error occurs errno will be set. Otherwise, it returns a pointer to the text value associated with the field.
+The function returns a pointer to the field value, or NULL if the field
+is absent or an error occurs.
+On error, the function sets
+.IR errno .
 
 .SH "SEE ALSO"
 

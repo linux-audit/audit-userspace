@@ -2,13 +2,16 @@
 .SH NAME
 ausearch_clear \- clear search parameters
 .SH "SYNOPSIS"
+.nf
 .B #include <auparse.h>
-.sp
-.BI "void ausearch_clear(auparse_state_t *" au);"
+.PP
+.BI "void ausearch_clear(auparse_state_t *" au ");"
+.fi
 
 .SH "DESCRIPTION"
 
-ausearch_clear clears any search parameters stored in the parser instance and frees memory associated with it.
+.BR ausearch_clear ()
+clears any search parameters stored in the parser instance and frees memory associated with it.
 
 .SH "RETURN VALUE"
 

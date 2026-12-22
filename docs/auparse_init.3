@@ -7,23 +7,55 @@ auparse_init \- initialize an instance of the audit parsing library
 .BI "auparse_state_t *auparse_init(ausource_t " source ", const void *" b ");"
 
 .SH "DESCRIPTION"
-
-auparse_init initializes an instance of the audit parsing library. The function returns an opaque pointer to the parser's internal state. It is used in subsequent calls to the library. The source variable determines where the library looks for data. Legal values can be:
-
-.nf
-	AUSOURCE_LOGS - use audit logs
-	AUSOURCE_FILE - use a file
-	AUSOURCE_FILE_ARRAY - use several files
-	AUSOURCE_BUFFER - use a buffer
-	AUSOURCE_BUFFER_ARRAY - use an array of buffers
-	AUSOURCE_DESCRIPTOR - use a particular descriptor
-	AUSOURCE_FILE_POINTER - use a stdio FILE pointer
-	AUSOURCE_FEED - feed data to parser with auparse_feed()
-.fi
-
-The pointer 'b' is used to set the file name, array of filenames, the buffer address, or an array of pointers to buffers, or the descriptor number based on what source is given. When the data source is an array of files or buffers, you would create an array of pointers with the last one being a NULL pointer. Buffers should be NUL terminated.
-
-The data structure returned by auparse_init is not thread-safe. If you need to use it in a multithreaded program, you will need to add locking around any use of the data structure.
+.BR auparse_init ()
+initializes an audit parser and returns an opaque pointer to its state
+for use in subsequent library calls.
+The argument
+.I source
+selects the input and determines the meaning of
+.IR b .
+.TP
+.B AUSOURCE_LOGS
+Read the audit logs.  Pass NULL for
+.IR b .
+.TP
+.B AUSOURCE_FILE
+Read the file named by
+.IR b .
+.TP
+.B AUSOURCE_FILE_ARRAY
+Read the files named by a NULL-terminated array of file name pointers
+passed in
+.IR b .
+.TP
+.B AUSOURCE_BUFFER
+Read the NUL-terminated buffer pointed to by
+.IR b .
+.TP
+.B AUSOURCE_BUFFER_ARRAY
+Read a NULL-terminated array of pointers to NUL-terminated buffers
+passed in
+.IR b .
+.TP
+.B AUSOURCE_DESCRIPTOR
+Read from the file descriptor whose number is passed in
+.I b
+as a pointer value.
+.TP
+.B AUSOURCE_FILE_POINTER
+Read from the stdio stream passed in
+.I b
+as a FILE pointer.
+.TP
+.B AUSOURCE_FEED
+Pass NULL for
+.I b
+and supply data with
+.BR auparse_feed (3).
+.PP
+If multiple threads share the parser state returned by
+.BR auparse_init (),
+protect all access to it with a lock.
 
 .SH "RETURN VALUE"
 
@@ -32,7 +64,7 @@ Returns a NULL pointer if an error occurs; otherwise, the return value is an opa
 .SH "SEE ALSO"
 
 .BR auparse_reset (3),
-.BR auparse_destroy (3).
+.BR auparse_destroy (3),
 .BR auparse_feed (3).
 
 .SH AUTHOR

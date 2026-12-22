@@ -2,13 +2,16 @@
 .SH NAME
 auparse_get_field_str \- get current field's value
 .SH "SYNOPSIS"
+.nf
 .B #include <auparse.h>
-.sp
-.BI "const char * auparse_get_field_str(const auparse_state_t *" au);"
+.PP
+.BI "const char *auparse_get_field_str(const auparse_state_t *" au ");"
+.fi
 
 .SH "DESCRIPTION"
 
-auparse_get_field_str allows access to the value in the current field of the current record in the current event.
+.BR auparse_get_field_str ()
+allows access to the value in the current field of the current record in the current event.
 
 .SH "RETURN VALUE"
 

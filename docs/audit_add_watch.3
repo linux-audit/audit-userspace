@@ -5,12 +5,18 @@ audit_add_watch \- create a rule layout for a watch
 .nf
 .B #include <libaudit.h>
 .PP
-.BI "int audit_add_watch(struct audit_rule_data **" rulep ", const char *" path );"
+.BI "int audit_add_watch(struct audit_rule_data **" rulep ,
+.BI "                    const char *" path ");"
 .fi
 
 .SH "DESCRIPTION"
-
-audit_add_watch will create a watch rule in the pointer to a pointer \fIrulep\fP. All that you need to pass it is the full \fIpath\fP to a file and it will initialize the audit_rule_data structure for a watch.
+.BR audit_add_watch ()
+initializes a watch rule for the absolute file name
+.IR path .
+The argument
+.I rulep
+points to a pointer that must be NULL or refer to an empty rule.
+The function updates this pointer when it allocates space for the path.
 
 .SH "RETURN VALUE"
 

@@ -2,13 +2,16 @@
 .SH NAME
 auparse_get_record_text \- access unparsed record data
 .SH "SYNOPSIS"
+.nf
 .B #include <auparse.h>
-.sp
-.BI "const char * auparse_get_record_text(const auparse_state_t *" au);"
+.PP
+.BI "const char *auparse_get_record_text(const auparse_state_t *" au ");"
+.fi
 
 .SH "DESCRIPTION"
 
-auparse_get_record_text returns a pointer to the full unparsed record.
+.BR auparse_get_record_text ()
+returns a pointer to the full unparsed record.
 
 .SH "RETURN VALUE"
 

@@ -2,13 +2,16 @@
 .SH NAME
 ausearch_next_event \- find the next event that meets search criteria
 .SH "SYNOPSIS"
+.nf
 .B #include <auparse.h>
-.sp
-.BI "int ausearch_next_event(auparse_state_t *" au);"
+.PP
+.BI "int ausearch_next_event(auparse_state_t *" au ");"
+.fi
 
 .SH "DESCRIPTION"
 
-ausearch_next_event will scan the input source and evaluate whether any record in an event contains the data being searched for. Evaluation is done at the record level.
+.BR ausearch_next_event ()
+will scan the input source and evaluate whether any record in an event contains the data being searched for. Evaluation is done at the record level.
 
 .SH "RETURN VALUE"
 

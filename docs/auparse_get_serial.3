@@ -2,13 +2,16 @@
 .SH NAME
 auparse_get_serial \- get the event's serial number
 .SH "SYNOPSIS"
+.nf
 .B #include <auparse.h>
-.sp
-.BI "unsigned long auparse_get_serial(const auparse_state_t *" au);"
+.PP
+.BI "unsigned long auparse_get_serial(const auparse_state_t *" au ");"
+.fi
 
 .SH "DESCRIPTION"
 
-auparse_get_serial gets the serial number value from the current event's timestamp data structure.
+.BR auparse_get_serial ()
+gets the serial number value from the current event's timestamp data structure.
 
 .SH "RETURN VALUE"
 
@@ -18,7 +21,7 @@ Returns 0 if an error occurs; otherwise, the serial number for the event.
 
 .BR auparse_get_timestamp (3),
 .BR auparse_get_time (3),
-.BR auparse_get_milli (3).
+.BR auparse_get_milli (3),
 .BR auparse_get_node (3).
 
 .SH AUTHOR

@@ -15,19 +15,33 @@ audit_log_user_message \- log a general user message
 .fi
 
 .SH DESCRIPTION
-This function will log a message to the audit system using a predefined message format. This function should be used by all ELF console apps that do not manipulate accounts or groups. If the application is written in Python or another interpreter, then use the
-.I audit_log_user_comm_message
-function instead. The function parameters are as follows:
-
-.nf
-\fIaudit_fd\fP - The fd returned by audit_open
-\fItype\fP - type of message, e.g. AUDIT_USYS_CONFIG, AUDIT_USER_LOGIN
-\fImessage\fP - the message text being sent
-\fIhostname\fP - the hostname if known, NULL if unknown
-\fIaddr\fP - The network address of the user, NULL if unknown
-\fItty\fP - The tty of the user, if NULL will attempt to figure out
-\fIresult\fP - 1 is "success" and 0 is "failed"
-.fi
+This function will log a message to the audit system using a predefined message format. This function should be used by all ELF console apps that do not manipulate accounts or groups. If the application is written in Python or another interpreter, use
+.BR audit_log_user_comm_message (3).
+.TP
+.I audit_fd
+The file descriptor returned by
+.BR audit_open (3).
+.TP
+.I type
+The message type, for example
+.B AUDIT_USYS_CONFIG
+or
+.BR AUDIT_USER_LOGIN .
+.TP
+.I message
+The message text.
+.TP
+.I hostname
+The host name, or NULL if unknown.
+.TP
+.I addr
+The user's network address, or NULL if unknown.
+.TP
+.I tty
+The user's terminal.  Pass NULL to have the library try to determine it.
+.TP
+.I result
+A nonzero value for success or 0 for failure.
 
 .SH "RETURN VALUE"
 

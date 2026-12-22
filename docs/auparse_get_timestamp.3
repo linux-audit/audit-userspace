@@ -2,13 +2,16 @@
 .SH NAME
 auparse_get_timestamp \- access timestamp of the event
 .SH "SYNOPSIS"
+.nf
 .B #include <auparse.h>
-.sp
-.BI "const au_event_t * auparse_get_timestamp(const auparse_state_t *" au);"
+.PP
+.BI "const au_event_t *auparse_get_timestamp(const auparse_state_t *" au ");"
+.fi
 
 .SH "DESCRIPTION"
 
-auparse_get_timestamp provides an accessor function for the event's timestamp data structure. The data structure is as follows:
+.BR auparse_get_timestamp ()
+provides an accessor function for the event's timestamp data structure. The data structure is as follows:
 
 .nf
 typedef struct

@@ -2,13 +2,16 @@
 .SH NAME
 auparse_get_num_fields \- get the number of fields
 .SH "SYNOPSIS"
+.nf
 .B #include <auparse.h>
-.sp
-.BI "unsigned int auparse_get_num_fields(const auparse_state_t *" au);"
+.PP
+.BI "unsigned int auparse_get_num_fields(const auparse_state_t *" au ");"
+.fi
 
 .SH "DESCRIPTION"
 
-auparse_get_num_fields gets the number of fields in the current record of the current event.
+.BR auparse_get_num_fields ()
+gets the number of fields in the current record of the current event.
 
 .SH "RETURN VALUE"
 

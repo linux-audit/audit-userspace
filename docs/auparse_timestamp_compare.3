@@ -2,17 +2,30 @@
 .SH NAME
 auparse_timestamp_compare \- compares timestamp values
 .SH "SYNOPSIS"
+.nf
 .B #include <auparse.h>
-.sp
-.BI "int auparse_timestamp_compare(const au_event_t *" e1, const au_event_t *" e2);"
+.PP
+.BI "int auparse_timestamp_compare(const au_event_t *" e1 ,
+.BI "                              const au_event_t *" e2 ");"
+.fi
 
 .SH "DESCRIPTION"
-
-auparse_timestamp_compare compares the values of 2 timestamps.
+.BR auparse_timestamp_compare ()
+compares the timestamps
+.I e1
+and
+.I e2
+by seconds, milliseconds and event serial number, in that order.
 
 .SH "RETURN VALUE"
-
-Returns \-1, 0, or 1 respectively depending on whether e2 is less than, equal to, or greater than e1.
+The function returns \-1 if
+.I e1
+precedes
+.IR e2 ,
+0 if the timestamps are equal, and 1 if
+.I e1
+follows
+.IR e2 .
 
 .SH "SEE ALSO"
 
