@@ -3,7 +3,10 @@
 audisp-filter \- plugin to filter audit events and forward them to other plugins
 .SH SYNOPSIS
 .B audisp-filter
-\fIMODE CONFIG_FILE BINARY\fP [ \fIBINARY_ARGS\fP ]
+\fIMODE CONFIG_FILE BINARY\fP [\fIBINARY_ARGS\fP ...]
+.br
+.B audisp-filter \-\-check
+.I CONFIG_FILE
 .SH DESCRIPTION
 \fBaudisp-filter\fP is an audit event dispatcher plugin designed to filter out specific events based on its provided configuration. Moreover, it possesses the capability to forward the remaining logs to other plugins. The plugin is universally compatible, allowing seamless integration with any existing audit plugin that expects audit messages on its standard input. Currently it supports the following arguments:
 .RS
@@ -33,53 +36,58 @@ Path to an external program that will consistently receive filtered audit events
 .B BINARY_ARGS
 Optionally, you can pass additional arguments to the external program.
 .RE
-
 .SH CONFIGURATION AND RULES EVALUATION
 Every single plugin that wants to benefit from the event filtering capability needs to create its own configuration file. It's a good practice to place this file inside the audit config directory, following the naming convention audisp-filter-pluginname.conf, for instance,
 .B audisp-filter-syslog.conf
 to filter audit events before sending them to syslog.
-
-Each line within a configuration represents an ausearch-expression (5). Internally, these expressions are joined using the OR operator. Therefore, every expression is substituted with (PE || CE), where PE represents the previous expression and CE denotes the current expression being processed.
+.PP
+Each line contains a filter as described in
+.BR ausearch-expression (5).
+Internally, these expressions are joined using the OR operator. Therefore, every expression is substituted with (PE || CE), where PE represents the previous expression and CE denotes the current expression being processed.
 Lines starting with a
 .B '#'
 character are treated as comments and do not influence the final rule set.
-
+.PP
 Upon the creation of an audit event, the filtering engine goes through the list of expressions, constructing the final expression representing our rule set. The event in question will be searched using this expression. The decision to forward an audit event to the configured binary depends on two factors: the operational mode of audisp-filter and whether the expression matches the ongoing event.
-
+.PP
 Filtering is event based, not record based. If any record in a multi-record
 audit event matches the final expression, the whole event is treated as a
 match. When that event is forwarded, all of its records are written to the
 configured binary, including companion records that did not individually
 match the expression.
-
 .SH EXAMPLES
 Example 1: Do not syslog audit events containing failed openat syscalls.
-
-First, in the plugin config, make sure that operation mode is set to allowlist, the binary points to /sbin/audisp-syslog and provide any additional arguments if needed. Next, create the plugin specific config file with the content below. Before enabling the audit plugin, always make sure the syntax is correct. This can be checked by calling audisp-filter --check path/to/config/file.
-
-.B (type r= SYSCALL && syscall i= openat && success r= no)
-
+.PP
+First, in the plugin config, make sure that operation mode is set to allowlist, the binary points to /sbin/audisp-syslog and provide any additional arguments if needed. Next, create the plugin specific config file with the content below. Before enabling the audit plugin, always make sure the syntax is correct. Check the configuration with
+.B audisp-filter \-\-check
+.IR CONFIG_FILE .
+.EX
+(type r= SYSCALL && syscall i= openat && success r= no)
+.EE
+.PP
 Example 2: Forward only SERVICE_STOP events and events that contain a
 NETFILTER_CFG record.
-
+.PP
 Use blocklist mode and put the following expressions in the plugin specific
 configuration file:
-.nf
-.B type r= "SERVICE_STOP"
-.B type r= "NETFILTER_CFG"
-.fi
-
+.EX
+type r= "SERVICE_STOP"
+type r= "NETFILTER_CFG"
+.EE
+.PP
 A NETFILTER_CFG record can be part of a multi-record event that also contains
 SYSCALL and PROCTITLE records with the same audit timestamp and serial. If
 the NETFILTER_CFG record matches, audisp-filter forwards all records in that
 event. A separate SERVICE_START event does not match this example and is not
 forwarded.
-
 .SH FILES
-/etc/audit/plugins/filter.conf
-/etc/audit/auditd.conf
+.nf
+.I /etc/audit/plugins.d/filter.conf
+.I /etc/audit/audisp-filter.conf
+.I /etc/audit/auditd.conf
+.fi
 .SH "SEE ALSO"
-.BR auditd.conf (8),
+.BR auditd.conf (5),
 .BR ausearch-expression (5),
 .BR auditd-plugins (5).
 .SH AUTHOR
