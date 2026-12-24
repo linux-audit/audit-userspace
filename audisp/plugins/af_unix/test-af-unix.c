@@ -144,21 +144,41 @@ static void test_fragmented_input(size_t chunk, unsigned int ver,
 }
 
 /*
- * Check that a socket left behind by an earlier run is replaced, and that a
- * regular file at the same path is kept. Returns nothing; failures abort.
+ * Only a closed socket should be replaced. A second startup must leave
+ * a live socket and regular files alone. No arguments or return value.
  */
 static void test_leftover_socket(void)
 {
 	char dir[] = "test-af-unix.XXXXXX";
-	char name[sizeof(dir) + 8];
+	struct sockaddr_un addr = { .sun_family = AF_UNIX };
+	const struct sockaddr *sa = (const struct sockaddr *)&addr;
+	const char *name = addr.sun_path;
 	struct stat st;
-	int fd;
+	int fd, listener, peer;
 
 	assert(mkdtemp(dir));
-	snprintf(name, sizeof(name), "%s/events", dir);
+	snprintf(addr.sun_path, sizeof(addr.sun_path), "%s/events", dir);
 
-	assert(create_af_unix_socket(name, 0640) == 0);
-	close(sock);
+	/* Another instance may still be between bind and listen. */
+	listener = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0);
+	assert(listener >= 0);
+	assert(bind(listener, sa, sizeof(addr)) == 0);
+	assert(create_af_unix_socket(name, 0640) == -1);
+	assert(listen(listener, 1) == 0);
+	assert(create_af_unix_socket(name, 0640) == -1);
+
+	/* The first connection on the original listener must be ours. */
+	assert(accept(listener, NULL, NULL) == -1);
+	assert(errno == EAGAIN || errno == EWOULDBLOCK);
+	fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0);
+	assert(fd >= 0);
+	assert(connect(fd, sa, sizeof(addr)) == 0);
+	peer = accept(listener, NULL, NULL);
+	assert(peer >= 0);
+	close(peer);
+	close(fd);
+	close(listener);
+
 	assert(lstat(name, &st) == 0 && S_ISSOCK(st.st_mode));
 	assert(create_af_unix_socket(name, 0640) == 0);
 	close(sock);

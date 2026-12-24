@@ -145,6 +145,35 @@ static void write_state_report(void)
 	fclose(f);
 }
 
+/*
+ * Return 1 if addr still names a socket left behind after a crash or
+ * failed shutdown cleanup. If in doubt, leave the path alone and return 0.
+ */
+static int stale_socket(const struct sockaddr_un *addr)
+{
+	const struct sockaddr *sa = (const struct sockaddr *)addr;
+	struct stat before, after;
+	int fd, refused;
+
+	if (lstat(addr->sun_path, &before) || !S_ISSOCK(before.st_mode))
+		return 0;
+
+	/*
+	 * Linux returns EPROTOTYPE for a datagram lookup of a bound stream
+	 * socket, even before listen(). This avoids queuing a connection
+	 * on a running plugin. Only ECONNREFUSED indicates a stale socket.
+	 */
+	fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+	if (fd < 0)
+		return 0;
+	refused = connect(fd, sa, sizeof(*addr)) < 0 && errno == ECONNREFUSED;
+	close(fd);
+
+	/* Another instance may have replaced the socket during the lookup. */
+	return refused && lstat(addr->sun_path, &after) == 0 &&
+		S_ISSOCK(after.st_mode) && before.st_dev == after.st_dev &&
+		before.st_ino == after.st_ino;
+}
 
 int create_af_unix_socket(const char *spath, int mode)
 {
@@ -168,11 +197,13 @@ int create_af_unix_socket(const char *spath, int mode)
 	snprintf(&addr.sun_path[0], 108, "%.107s", spath);
 	len = sizeof(addr);
 
-	// The last run may not have been able to remove its socket, because
-	// it had no capabilities left or was killed. bind() fails if it exists.
-	struct stat st;
-	if (lstat(addr.sun_path, &st) == 0 && S_ISSOCK(st.st_mode))
-		unlink(addr.sun_path);
+	if (stale_socket(&addr) && unlink(addr.sun_path) < 0 &&
+	    errno != ENOENT) {
+		syslog(LOG_ERR, "Failed to unlink stale socket %s (%s)",
+		       addr.sun_path, strerror(errno));
+		close(sock);
+		return -1;
+	}
 
 	rc = bind(sock, (const struct sockaddr *)&addr, len);
 	if (rc < 0) {
@@ -185,8 +216,8 @@ int create_af_unix_socket(const char *spath, int mode)
 	if (rc < 0) {
 		syslog(LOG_ERR, "Couldn't chmod %s to %04o (%s)",
 		       spath, mode, strerror(errno));
-		close(sock);
 		unlink(spath);
+		close(sock);
 		return -1;
 	}
 	// Put socket in nonblock mode and don't leak the descriptor
@@ -707,13 +738,16 @@ int main(int argc, char *argv[])
 	syslog(LOG_INFO, "audisp-af_unix plugin is listening for events");
 	event_loop(ifd);
 
-	// close up and delete socket
+	/*
+	 * Closing first would let a restart reclaim the socket as stale
+	 * before we unlink the path, removing the new listener instead.
+	 */
 	if (conn >= 0) close(conn);
-	if (sock >= 0) close(sock);
 	if (unlink(path) == -1) {
 		syslog(LOG_WARNING, "Failed to unlink socket %s (%s)",
 		       path, strerror(errno));
 	}
+	if (sock >= 0) close(sock);
 	q_close(queue);
 
 	return 0;
