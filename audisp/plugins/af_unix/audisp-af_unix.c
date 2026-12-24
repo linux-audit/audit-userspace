@@ -47,6 +47,7 @@
 #include <cap-ng.h>
 #endif
 #include "libaudit.h"
+#include "common.h"
 #include "auplugin.h"
 #include "audispd-pconfig.h"
 #include "queue.h"
@@ -193,29 +194,26 @@ int create_af_unix_socket(const char *spath, int mode)
 
 int setup_socket(int argc, char *argv[])
 {
+	int have_mode = 0;
+
 	for (int i = 1; i < argc; i++) {
 		char *arg = argv[i];
 		if (isdigit((unsigned char)arg[0])) {
-			errno = 0;
-			if (mode == 0) {
-				// parse mode
-				mode = strtoul(arg, NULL, 8);
-				if (errno) {
-					syslog(LOG_ERR,
-						"Error converting %s (%s)",
-						argv[i], strerror(errno));
-					mode = 0;
-				}
-			} else {
-				// parse queue depth
-				queue_depth = strtoul(arg, NULL, 10);
-				if (errno || queue_depth == 0) {
-					syslog(LOG_ERR,
-						"Error converting %s (%s)",
-						argv[i], strerror(errno));
-					queue_depth = DEFAULT_QUEUE_DEPTH;
-				}
-			}
+			unsigned long value;
+
+			/* Consume the mode even when it is invalid. */
+			if (!have_mode) {
+				have_mode = 1;
+				if (parse_unsigned_arg(arg, 8, 07777, &value))
+					syslog(LOG_ERR, "Invalid mode %s", arg);
+				else
+					mode = value;
+			} else if (parse_unsigned_arg(arg, 10, SIZE_MAX,
+						      &value) || value == 0) {
+				syslog(LOG_ERR, "Invalid queue depth %s", arg);
+				queue_depth = DEFAULT_QUEUE_DEPTH;
+			} else
+				queue_depth = value;
 		} else if (strchr(arg, '/') != NULL) {
 			// parse path
 			char* base;

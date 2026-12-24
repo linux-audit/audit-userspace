@@ -16,6 +16,38 @@
 #include "audisp-af_unix.c"
 #undef main
 
+/*
+ * Check octal modes and decimal queue depths on a temporary socket.
+ * No arguments or return value. A bad mode must not consume the depth.
+ */
+static void test_socket_options(void)
+{
+	char dir[] = "/tmp/audisp-af-unix-XXXXXX";
+	char name[sizeof(dir) + 8];
+	char *args[] = { "audisp-af_unix", "0660", name, "string", "8k" };
+
+	assert(mkdtemp(dir));
+	snprintf(name, sizeof(name), "%s/socket", dir);
+	assert(setup_socket(5, args) == 0);
+	assert(mode == 0660 && queue_depth == DEFAULT_QUEUE_DEPTH);
+	close(sock);
+	assert(unlink(name) == 0);
+
+	mode = 0;
+	args[1] = "0668";
+	args[4] = "008";
+	assert(setup_socket(5, args) == 0);
+	assert(mode == 0640 && queue_depth == 8);
+	close(sock);
+	assert(unlink(name) == 0);
+	assert(rmdir(dir) == 0);
+	sock = -1;
+	path = NULL;
+	mode = 0;
+	format = -1;
+	queue_depth = DEFAULT_QUEUE_DEPTH;
+}
+
 /* Read and compare len output bytes from fd; abort on missing/extra data. */
 static void check_output(int fd, const char *expected, size_t len)
 {
@@ -121,6 +153,7 @@ int main(void)
 	int saved_stdin = dup(STDIN_FILENO);
 
 	assert(saved_stdin >= 0);
+	test_socket_options();
 	for (ver = AUDISP_PROTOCOL_VER; ver <= AUDISP_PROTOCOL_VER2; ver++) {
 		for (out_format = F_BINARY; out_format <= F_STRING; out_format++) {
 			for (i = 0; i < sizeof(chunks) / sizeof(chunks[0]); i++) {
