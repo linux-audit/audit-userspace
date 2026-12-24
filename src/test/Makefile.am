@@ -68,8 +68,9 @@ ausearch_checkpt_test_CFLAGS = ${AM_CFLAGS} -I${top_srcdir}/auparse
 ausearch_checkpt_test_SOURCES = ausearch_checkpt_test.c \
 	${top_srcdir}/src/ausearch-checkpt.c
 ausearch_time_test_CFLAGS = ${AM_CFLAGS} -I${top_srcdir}/auparse
-ausearch_time_test_LDADD = ${top_builddir}/src/ausearch-time.o
-ausearch_time_test_DEPENDENCIES = ${top_builddir}/src/ausearch-time.o
+ausearch_time_test_LDADD = ${top_builddir}/src/ausearch-time.o \
+	${top_builddir}/common/libaucommon.la
+ausearch_time_test_DEPENDENCIES = $(ausearch_time_test_LDADD)
 auditd_dispatch_test_CFLAGS = ${AM_CFLAGS} -I${top_srcdir}/audisp \
 	-I${top_srcdir}/src/libev
 auditd_dispatch_test_SOURCES = auditd_dispatch_test.c

@@ -62,6 +62,9 @@ AUDIT_HIDDEN_START
 
 char *audit_strsplit_r(char *s, char **savedpp);
 char *audit_strsplit(char *s);
+int parse_unsigned_arg(const char *value, int base, unsigned long max,
+		       unsigned long *result);
+int parse_signed_arg(const char *value, int base, long long *result);
 int audit_is_last_record(int type) __attribute_const__;
 
 extern const char *SINGLE;

@@ -21,6 +21,7 @@
  */
 
 #include "config.h"
+#include <ctype.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <stdio.h>
@@ -35,6 +36,74 @@
 #include "libaudit.h"
 #include "private.h"    // audit_msg
 #include "common.h"
+
+/*
+ * parse_unsigned_arg - parse a complete unsigned command-line argument
+ * @value: numeric token without a sign or surrounding whitespace
+ * @base: numeric base passed to strtoul
+ * @max: largest value accepted by the destination
+ * @result: destination, updated only on success
+ *
+ * Returns: 0 on success or -1 with errno set to EINVAL or ERANGE.
+ */
+int parse_unsigned_arg(const char *value, int base, unsigned long max,
+		       unsigned long *result)
+{
+	unsigned long parsed;
+	char *end;
+
+	/* strtoul accepts both signs and can silently negate the result. */
+	if (!value || *value == '-' || *value == '+' ||
+	    isspace((unsigned char)*value)) {
+		errno = EINVAL;
+		return -1;
+	}
+	errno = 0;
+	parsed = strtoul(value, &end, base);
+	if (errno)
+		return -1;
+	if (end == value || *end != '\0') {
+		errno = EINVAL;
+		return -1;
+	}
+	if (parsed > max) {
+		errno = ERANGE;
+		return -1;
+	}
+
+	*result = parsed;
+	return 0;
+}
+
+/*
+ * parse_signed_arg - parse a complete signed command-line argument
+ * @value: numeric token with an optional minus and no whitespace
+ * @base: numeric base passed to strtoll
+ * @result: destination, updated only on success
+ *
+ * Returns: 0 on success or -1 with errno set to EINVAL or ERANGE.
+ */
+int parse_signed_arg(const char *value, int base, long long *result)
+{
+	long long parsed;
+	char *end;
+
+	if (!value || *value == '+' || isspace((unsigned char)*value)) {
+		errno = EINVAL;
+		return -1;
+	}
+	errno = 0;
+	parsed = strtoll(value, &end, base);
+	if (errno)
+		return -1;
+	if (end == value || *end != '\0') {
+		errno = EINVAL;
+		return -1;
+	}
+
+	*result = parsed;
+	return 0;
+}
 
 /*
  * This function returns 1 if it is the last record in an event.

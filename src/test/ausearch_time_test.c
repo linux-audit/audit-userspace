@@ -62,6 +62,11 @@ static void test_eoe_timeout_syntax(void)
 	assert(timeout == 17);
 	assert(ausearch_parse_eoe_timeout("2 ", &timeout) == -1);
 	assert(timeout == 17);
+	assert(ausearch_parse_eoe_timeout(" 2", &timeout) == -1);
+	assert(ausearch_parse_eoe_timeout("+2", &timeout) == -1);
+	assert(ausearch_parse_eoe_timeout("-2", &timeout) == -1);
+	assert(ausearch_parse_eoe_timeout("", &timeout) == -1);
+	assert(timeout == 17);
 }
 
 /*

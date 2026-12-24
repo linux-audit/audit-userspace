@@ -39,6 +39,10 @@ expect_rejected "Error converting" --session 1junk ||
 	exit 1
 expect_rejected "Error converting" --exit 1junk ||
 	exit 1
+expect_rejected "Error converting" --exit -9223372036854775809 ||
+	exit 1
+expect_rejected "Error converting" --session -2147483649 ||
+	exit 1
 expect_rejected "Numeric user ID conversion error" --uid 0junk ||
 	exit 1
 expect_rejected "Numeric user ID conversion error" --loginuid 0junk ||

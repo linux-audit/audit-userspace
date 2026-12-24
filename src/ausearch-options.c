@@ -32,6 +32,7 @@
 #include <pwd.h>
 #include <grp.h>
 #include <limits.h>
+#include "common.h"
 #include "ausearch-options.h"
 #include "ausearch-time.h"
 #include "ausearch-int.h"
@@ -247,64 +248,6 @@ static void usage(void)
 	"\t-w,--word\t\t\tstring matches are whole word\n"
 	"\t-x,--executable <executable name>  search based on executable name\n"
 	);
-}
-
-/*
- * parse_unsigned_arg - parse a complete unsigned command-line argument
- * @value: string to parse
- * @base: numeric base passed to strtoul
- * @max: largest value accepted by the destination
- * @result: destination for a valid value
- *
- * Returns: 0 on success or -1 for invalid syntax or an out-of-range value.
- */
-static int parse_unsigned_arg(const char *value, int base, unsigned long max,
-			      unsigned long *result)
-{
-	unsigned long parsed;
-	char *end;
-
-	errno = 0;
-	parsed = strtoul(value, &end, base);
-	if (errno)
-		return -1;
-	if (end == value || *end != '\0') {
-		errno = EINVAL;
-		return -1;
-	}
-	if (parsed > max) {
-		errno = ERANGE;
-		return -1;
-	}
-
-	*result = parsed;
-	return 0;
-}
-
-/*
- * parse_signed_arg - parse a complete signed command-line argument
- * @value: string to parse
- * @base: numeric base passed to strtoll
- * @result: destination for a valid value
- *
- * Returns: 0 on success or -1 for invalid syntax or an out-of-range value.
- */
-static int parse_signed_arg(const char *value, int base, long long *result)
-{
-	long long parsed;
-	char *end;
-
-	errno = 0;
-	parsed = strtoll(value, &end, base);
-	if (errno)
-		return -1;
-	if (end == value || *end != '\0') {
-		errno = EINVAL;
-		return -1;
-	}
-
-	*result = parsed;
-	return 0;
 }
 
 static int convert_str_to_msg(const char *optarg)

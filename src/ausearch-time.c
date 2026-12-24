@@ -29,6 +29,7 @@
 #include <limits.h>
 #include <unistd.h>
 #include <stdlib.h>
+#include "common.h"
 #include "ausearch-time.h"
 
 #define SECONDS_IN_DAY 24*60*60
@@ -49,12 +50,8 @@ time_t start_time = 0, end_time = 0;
 int ausearch_parse_eoe_timeout(const char *value, time_t *timeout)
 {
 	unsigned long parsed;
-	char *end;
 
-	errno = 0;
-	parsed = strtoul(value, &end, 10);
-	if (errno || *end != '\0' || parsed == 0 ||
-	    parsed >= (unsigned long)LONG_MAX)
+	if (parse_unsigned_arg(value, 10, LONG_MAX - 1, &parsed) || !parsed)
 		return -1;
 
 	*timeout = (time_t)parsed;
