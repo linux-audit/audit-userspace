@@ -774,37 +774,34 @@ finish_up:
 	return replace_string(&config->log_file, nv->value, "log_file", line);
 }
 
+/*
+ * Convert a decimal setting in nv, reporting its name and line on failure.
+ * Return 0 and store the value in result if it fits max, or 1 on error.
+ */
+static int config_number(const struct nv_pair *nv, int line, unsigned long max,
+			 unsigned long *result)
+{
+	if (parse_unsigned_arg(nv->value, 10, max, result) == 0)
+		return 0;
+
+	if (errno == ERANGE)
+		audit_msg(LOG_ERR, "%s must be %lu or less - line %d",
+			  nv->name, max, line);
+	else
+		audit_msg(LOG_ERR, "Invalid number %s for %s - line %d",
+			  nv->value, nv->name, line);
+	return 1;
+}
+
 static int num_logs_parser(const struct nv_pair *nv, int line, 
 		struct daemon_conf *config)
 {
-	const char *ptr = nv->value;
 	unsigned long i;
 
 	audit_msg(LOG_DEBUG, "num_logs_parser called with: %s", nv->value);
 
-	/* check that all chars are numbers */
-	for (i=0; ptr[i]; i++) {
-		if (!isdigit((unsigned char)ptr[i])) {
-			audit_msg(LOG_ERR, 
-				"Value %s should only be numbers - line %d",
-				nv->value, line);
-			return 1;
-		}
-	}
-
-	/* convert to unsigned long */
-	errno = 0;
-	i = strtoul(nv->value, NULL, 10);
-	if (errno) {
-		audit_msg(LOG_ERR, 
-			"Error converting string to a number (%s) - line %d",
-			strerror(errno), line);
+	if (config_number(nv, line, 999, &i))
 		return 1;
-	}
-	if (i > 999) {
-		audit_msg(LOG_ERR, "num_logs must be 999 or less");
-		return 1;
-	}
 	config->num_logs = i;
 	return 0;
 }
@@ -857,32 +854,10 @@ static int name_parser(const struct nv_pair *nv, int line,
 static int max_log_size_parser(const struct nv_pair *nv, int line,
 		struct daemon_conf *config)
 {
-	const char *ptr = nv->value;
-	unsigned long i;
-
 	audit_msg(LOG_DEBUG, "max_log_size_parser called with: %s", nv->value);
 
-	/* check that all chars are numbers */
-	for (i=0; ptr[i]; i++) {
-		if (!isdigit((unsigned char)ptr[i])) {
-			audit_msg(LOG_ERR, 
-				"Value %s should only be numbers - line %d",
-				nv->value, line);
-			return 1;
-		}
-	}
-
-	/* convert to unsigned long */
-	errno = 0;
-	i = strtoul(nv->value, NULL, 10);
-	if (errno) {
-		audit_msg(LOG_ERR, 
-			"Error converting string to a number (%s) - line %d",
-			strerror(errno), line);
-		return 1;
-	}
-	config->max_log_size = i;
-	return 0;
+	return config_number(nv, line, ULONG_MAX,
+			     &config->max_log_size);
 }
 
 static int check_exe_name(const char *val, int line)
@@ -989,14 +964,11 @@ static int log_group_parser(const struct nv_pair *nv, int line,
 	audit_msg(LOG_DEBUG, "log_group_parser called with: %s",
 							nv->value);
 	if (isdigit((unsigned char)nv->value[0])) {
-		errno = 0;
-		gid = strtoul(nv->value,NULL,10);
-		if (errno) {
-			audit_msg(LOG_ERR,
-		    "Numeric group ID conversion error (%s) for %s - line %d\n",
-				strerror(errno), nv->value, line);
+		unsigned long value;
+
+		if (config_number(nv, line, (gid_t)-1, &value))
 			return 1;
-		}
+		gid = value;
 	} else {
 		struct group *gr ;
 
@@ -1032,37 +1004,12 @@ static int flush_parser(const struct nv_pair *nv, int line,
 static int freq_parser(const struct nv_pair *nv, int line,
 		struct daemon_conf *config)
 {
-	const char *ptr = nv->value;
 	unsigned long i;
 
 	audit_msg(LOG_DEBUG, "freq_parser called with: %s", nv->value);
 
-	/* check that all chars are numbers */
-	for (i=0; ptr[i]; i++) {
-		if (!isdigit((unsigned char)ptr[i])) {
-			audit_msg(LOG_ERR, 
-				"Value %s should only be numbers - line %d",
-				nv->value, line);
-			return 1;
-		}
-	}
-
-	/* convert to unsigned int */
-	errno = 0;
-	i = strtoul(nv->value, NULL, 10);
-	if (errno) {
-		audit_msg(LOG_ERR, 
-			"Error converting string to a number (%s) - line %d",
-			strerror(errno), line);
+	if (config_number(nv, line, INT_MAX, &i))
 		return 1;
-	}
-	/* Check its range */
-	if (i > INT_MAX) {
-		audit_msg(LOG_ERR, 
-			"Error - converted number (%s) is too large - line %d",
-			nv->value, line);
-		return 1;
-	}
 	config->freq = (unsigned int)i;
 	return 0;
 }
@@ -1411,38 +1358,13 @@ static int disk_error_action_parser(const struct nv_pair *nv, int line,
 static int priority_boost_parser(const struct nv_pair *nv, int line,
 	struct daemon_conf *config)
 {
-	const char *ptr = nv->value;
 	unsigned long i;
 
 	audit_msg(LOG_DEBUG, "priority_boost_parser called with: %s",
 								nv->value);
 
-	/* check that all chars are numbers */
-	for (i=0; ptr[i]; i++) {
-		if (!isdigit((unsigned char)ptr[i])) {
-			audit_msg(LOG_ERR, 
-				"Value %s should only be numbers - line %d",
-				nv->value, line);
-			return 1;
-		}
-	}
-
-	/* convert to unsigned int */
-	errno = 0;
-	i = strtoul(nv->value, NULL, 10);
-	if (errno) {
-		audit_msg(LOG_ERR, 
-			"Error converting string to a number (%s) - line %d",
-			strerror(errno), line);
+	if (config_number(nv, line, INT_MAX, &i))
 		return 1;
-	}
-	/* Check its range */
-	if (i > INT_MAX) {
-		audit_msg(LOG_ERR, 
-			"Error - converted number (%s) is too large - line %d",
-			nv->value, line);
-		return 1;
-	}
 	config->priority_boost = (unsigned int)i;
 	return 0;
 }
@@ -1450,9 +1372,6 @@ static int priority_boost_parser(const struct nv_pair *nv, int line,
 static int tcp_listen_port_parser(const struct nv_pair *nv, int line,
 	struct daemon_conf *config)
 {
-	const char *ptr = nv->value;
-	unsigned long i;
-
 	audit_msg(LOG_DEBUG, "tcp_listen_port_parser called with: %s",
 		  nv->value);
 
@@ -1462,32 +1381,10 @@ static int tcp_listen_port_parser(const struct nv_pair *nv, int line,
 		line);
 	return 0;
 #else
-	/* check that all chars are numbers */
-	for (i=0; ptr[i]; i++) {
-		if (!isdigit((unsigned char)ptr[i])) {
-			audit_msg(LOG_ERR, 
-				"Value %s should only be numbers - line %d",
-				nv->value, line);
-			return 1;
-		}
-	}
+	unsigned long i;
 
-	/* convert to unsigned int */
-	errno = 0;
-	i = strtoul(nv->value, NULL, 10);
-	if (errno) {
-		audit_msg(LOG_ERR, 
-			"Error converting string to a number (%s) - line %d",
-			strerror(errno), line);
+	if (config_number(nv, line, TCP_PORT_MAX, &i))
 		return 1;
-	}
-	/* Check its range */
-	if (i > TCP_PORT_MAX) {
-		audit_msg(LOG_ERR, 
-			"Error - converted number (%s) is too large - line %d",
-			nv->value, line);
-		return 1;
-	}
 	if (i < 1) {
 		audit_msg(LOG_ERR, 
 			"Error - converted number (%s) is too small - line %d",
@@ -1502,9 +1399,6 @@ static int tcp_listen_port_parser(const struct nv_pair *nv, int line,
 static int tcp_listen_queue_parser(const struct nv_pair *nv, int line,
 	struct daemon_conf *config)
 {
-	const char *ptr = nv->value;
-	unsigned long i;
-
 	audit_msg(LOG_DEBUG, "tcp_listen_queue_parser called with: %s",
 		  nv->value);
 
@@ -1514,34 +1408,10 @@ static int tcp_listen_queue_parser(const struct nv_pair *nv, int line,
 		line);
 	return 0;
 #else
-	/* check that all chars are numbers */
-	for (i=0; ptr[i]; i++) {
-		if (!isdigit((unsigned char)ptr[i])) {
-			audit_msg(LOG_ERR, 
-				"Value %s should only be numbers - line %d",
-				nv->value, line);
-			return 1;
-		}
-	}
+	unsigned long i;
 
-	/* convert to unsigned int */
-	errno = 0;
-	i = strtoul(nv->value, NULL, 10);
-	if (errno) {
-		audit_msg(LOG_ERR, 
-			"Error converting string to a number (%s) - line %d",
-			strerror(errno), line);
+	if (config_number(nv, line, TCP_PORT_MAX, &i))
 		return 1;
-	}
-	/* Check its range.  While this value is technically
-	   unlimited, it's limited by the kernel, and we limit it here
-	   for sanity. */
-	if (i > TCP_PORT_MAX) {
-		audit_msg(LOG_ERR, 
-			"Error - converted number (%s) is too large - line %d",
-			nv->value, line);
-		return 1;
-	}
 	if (i < 1) {
 		audit_msg(LOG_ERR, 
 			"Error - converted number (%s) is too small - line %d",
@@ -1557,9 +1427,6 @@ static int tcp_listen_queue_parser(const struct nv_pair *nv, int line,
 static int tcp_max_per_addr_parser(const struct nv_pair *nv, int line,
 	struct daemon_conf *config)
 {
-	const char *ptr = nv->value;
-	unsigned long i;
-
 	audit_msg(LOG_DEBUG, "tcp_max_per_addr_parser called with: %s",
 		  nv->value);
 
@@ -1569,34 +1436,10 @@ static int tcp_max_per_addr_parser(const struct nv_pair *nv, int line,
 		line);
 	return 0;
 #else
-	/* check that all chars are numbers */
-	for (i=0; ptr[i]; i++) {
-		if (!isdigit((unsigned char)ptr[i])) {
-			audit_msg(LOG_ERR, 
-				"Value %s should only be numbers - line %d",
-				nv->value, line);
-			return 1;
-		}
-	}
+	unsigned long i;
 
-	/* convert to unsigned int */
-	errno = 0;
-	i = strtoul(nv->value, NULL, 10);
-	if (errno) {
-		audit_msg(LOG_ERR, 
-			"Error converting string to a number (%s) - line %d",
-			strerror(errno), line);
+	if (config_number(nv, line, 1024, &i))
 		return 1;
-	}
-	/* Check its range.  While this value is technically
-	   unlimited, it's limited by the kernel, and we limit it here
-	   for sanity. */
-	if (i > 1024) {
-		audit_msg(LOG_ERR, 
-			"Error - converted number (%s) is too large - line %d",
-			nv->value, line);
-		return 1;
-	}
 	if (i < 1) {
 		audit_msg(LOG_ERR, 
 			"Error - converted number (%s) is too small - line %d",
@@ -1710,9 +1553,6 @@ static int tcp_client_ports_parser(const struct nv_pair *nv, int line,
 static int tcp_client_max_idle_parser(const struct nv_pair *nv, int line,
 	struct daemon_conf *config)
 {
-	const char *ptr = nv->value;
-	unsigned long i;
-
 	audit_msg(LOG_DEBUG, "tcp_client_max_idle_parser called with: %s",
 		  nv->value);
 
@@ -1722,36 +1562,8 @@ static int tcp_client_max_idle_parser(const struct nv_pair *nv, int line,
 		line);
 	return 0;
 #else
-	/* check that all chars are numbers */
-	for (i=0; ptr[i]; i++) {
-		if (!isdigit((unsigned char)ptr[i])) {
-			audit_msg(LOG_ERR, 
-				"Value %s should only be numbers - line %d",
-				nv->value, line);
-			return 1;
-		}
-	}
-
-	/* convert to unsigned int */
-	errno = 0;
-	i = strtoul(nv->value, NULL, 10);
-	if (errno) {
-		audit_msg(LOG_ERR, 
-			"Error converting string to a number (%s) - line %d",
-			strerror(errno), line);
-		return 1;
-	}
-	/* Check its range.  While this value is technically
-	   unlimited, it's limited by the kernel, and we limit it here
-	   for sanity. */
-	if (i > INT_MAX) {
-		audit_msg(LOG_ERR, 
-			"Error - converted number (%s) is too large - line %d",
-			nv->value, line);
-		return 1;
-	}
-	config->tcp_client_max_idle = (unsigned int)i;
-	return 0;
+	return config_number(nv, line, INT_MAX,
+			     &config->tcp_client_max_idle);
 #endif
 }
 
@@ -2007,35 +1819,14 @@ static int distribute_network_parser(const struct nv_pair *nv, int line,
 static int q_depth_parser(const struct nv_pair *nv, int line,
 		struct daemon_conf *config)
 {
-	const char *ptr = nv->value;
 	unsigned long i;
 
 	audit_msg(LOG_DEBUG, "q_depth_parser called with: %s", nv->value);
 
-	/* check that all chars are numbers */
-	for (i=0; ptr[i]; i++) {
-		if (!isdigit((unsigned char)ptr[i])) {
-			audit_msg(LOG_ERR,
-				"Value %s should only be numbers - line %d",
-				nv->value, line);
-			return 1;
-		}
-	}
-
-	/* convert to unsigned long */
-	errno = 0;
-	i = strtoul(nv->value, NULL, 10);
-	if (errno) {
-		audit_msg(LOG_ERR,
-			"Error converting string to a number (%s) - line %d",
-			strerror(errno), line);
+	if (config_number(nv, line, 99999, &i))
 		return 1;
-	}
 	if (i == 0) {
 		audit_msg(LOG_ERR, "q_depth must be greater than zero");
-		return 1;
-	} else if (i > 99999) {
-		audit_msg(LOG_ERR, "q_depth must be 99999 or less");
 		return 1;
 	} else if (i < 512)
 		audit_msg(LOG_WARNING,
@@ -2065,37 +1856,13 @@ static int overflow_action_parser(const struct nv_pair *nv, int line,
 static int max_restarts_parser(const struct nv_pair *nv, int line,
 	struct daemon_conf *config)
 {
-	const char *ptr = nv->value;
 	unsigned long i;
 
 	audit_msg(LOG_DEBUG, "max_restarts_parser called with: %s",
 				nv->value);
 
-	/* check that all chars are numbers */
-	for (i=0; ptr[i]; i++) {
-		if (!isdigit((unsigned char)ptr[i])) {
-			audit_msg(LOG_ERR,
-				"Value %s should only be numbers - line %d",
-				nv->value, line);
-			return 1;
-		}
-	}
-	/* convert to unsigned int */
-	errno = 0;
-	i = strtoul(nv->value, NULL, 10);
-	if (errno) {
-		audit_msg(LOG_ERR,
-			"Error converting string to a number (%s) - line %d",
-			strerror(errno), line);
+	if (config_number(nv, line, INT_MAX, &i))
 		return 1;
-	}
-	/* Check its range */
-	if (i > INT_MAX) {
-		audit_msg(LOG_ERR,
-			"Error - converted number (%s) is too large - line %d",
-			nv->value, line);
-		return 1;
-	}
 	config->max_restarts = (unsigned int)i;
 	return 0;
 }
@@ -2133,32 +1900,11 @@ static int plugin_dir_parser(const struct nv_pair *nv, int line,
 static int eoe_timeout_parser(const struct nv_pair *nv, int line,
 		struct daemon_conf *config)
 {
-	const char *ptr = nv->value;
-	unsigned long i;
-
 	audit_msg(LOG_DEBUG, "eoe_timeout_parser called with: %s", nv->value);
 
-	/* check that all chars are numbers */
-	for (i=0; ptr[i]; i++) {
-		if (!isdigit((unsigned char)ptr[i])) {
-			audit_msg(LOG_ERR,
-				"Value %s should only be numbers - line %d",
-				nv->value, line);
-			return 1;
-		}
-	}
-
-	/* convert to unsigned long */
-	errno = 0;
-	i = strtoul(nv->value, NULL, 10);
-	if (errno) {
-		audit_msg(LOG_ERR,
-			"Error converting string to a number (%s) - line %d",
-			strerror(errno), line);
-		return 1;
-	}
-	config->end_of_event_timeout = i;
-	return 0;
+	/* Event timestamps must leave room for the timeout. */
+	return config_number(nv, line, LONG_MAX - 1,
+			     &config->end_of_event_timeout);
 }
 
 static int report_interval_parser(const struct nv_pair *nv, int line,

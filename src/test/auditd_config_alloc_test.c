@@ -169,6 +169,42 @@ static void test_q_depth_parser_rejects_zero(void)
 	assert(config.q_depth == 1);
 }
 
+/*
+ * Exercise decimal settings and check that failures keep the previous
+ * value. No arguments or return value.
+ */
+static void test_numeric_settings(void)
+{
+	struct daemon_conf config = { 0 };
+	struct nv_pair nv = { "log_group", "008", NULL };
+	char limit[32];
+
+	assert(log_group_parser(&nv, 1, &config) == 0);
+	assert(config.log_group == 8);
+	nv.value = "8junk";
+	assert(log_group_parser(&nv, 1, &config) == 1);
+	nv.value = "4294967296";
+	assert(log_group_parser(&nv, 1, &config) == 1);
+	assert(config.log_group == 8);
+
+	nv.name = "num_logs";
+	nv.value = "999";
+	assert(num_logs_parser(&nv, 1, &config) == 0);
+	nv.value = "1000";
+	assert(num_logs_parser(&nv, 1, &config) == 1);
+	nv.value = "";
+	assert(num_logs_parser(&nv, 1, &config) == 1);
+	assert(config.num_logs == 999);
+
+	nv.name = "end_of_event_timeout";
+	nv.value = limit;
+	snprintf(limit, sizeof(limit), "%ld", LONG_MAX - 1);
+	assert(eoe_timeout_parser(&nv, 1, &config) == 0);
+	snprintf(limit, sizeof(limit), "%ld", LONG_MAX);
+	assert(eoe_timeout_parser(&nv, 1, &config) == 1);
+	assert(config.end_of_event_timeout == LONG_MAX - 1);
+}
+
 #ifdef USE_LISTENER
 /*
  * test_tcp_client_ports_parser - reject multiple range separators
@@ -384,6 +420,7 @@ int main(void)
 	test_log_file_preserves_old_value();
 	test_set_config_dir_preserves_old_value();
 	test_q_depth_parser_rejects_zero();
+	test_numeric_settings();
 #ifdef USE_LISTENER
 	test_tcp_client_ports_parser();
 #endif

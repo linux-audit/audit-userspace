@@ -62,6 +62,7 @@ format_event_test_LDADD = ${top_builddir}/lib/libaudit.la \
 	${top_builddir}/src/libev/libev.la \
 	${top_builddir}/common/libaucommon.la -lpthread -lm $(gss_libs) $(LIBWRAP_LIBS)
 auditd_config_alloc_test_SOURCES = auditd_config_alloc_test.c
+auditd_config_alloc_test_LDADD = ${top_builddir}/common/libaucommon.la
 auditd_config_alloc_test_CFLAGS = -D_GNU_SOURCE -Wno-pointer-sign ${WFLAGS} \
 	-fno-strict-aliasing -I${top_srcdir}/common -I${top_srcdir}/src
 ausearch_checkpt_test_CFLAGS = ${AM_CFLAGS} -I${top_srcdir}/auparse
