@@ -309,6 +309,8 @@ static void test_unsigned_expression_values(void)
 	expect_expression_rejected(au, "uid == 1junk");
 	expect_expression_rejected(au, "uid == 4294967296");
 	expect_expression_rejected(au, "gid == -1");
+	expect_expression_rejected(au, "gid == 0x10");
+	expect_expression_rejected(au, "uid == 12.3");
 
 	auparse_destroy(au);
 }

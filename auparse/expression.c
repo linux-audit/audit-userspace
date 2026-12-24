@@ -29,6 +29,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "common.h"
 #include "expression.h"
 #include "interpret.h"
 
@@ -482,14 +483,9 @@ static int
 parse_unsigned_value(struct expr *dest, struct parsing *p)
 {
 	unsigned long val;
-	char *end;
 
 	assert(p->token == T_STRING);
-	errno = 0;
-	val = strtoul(p->token_value, &end, 10);
-	if (errno || end == p->token_value || *end != '\0' ||
-	    val > UINT32_MAX || p->token_value[0] < '0' ||
-	    p->token_value[0] > '9') {
+	if (parse_unsigned_arg(p->token_value, 10, UINT32_MAX, &val)) {
 		if (asprintf(p->error, "Error converting number `%.*s'",
 			     p->token_len, p->token_start) < 0)
 			*p->error = NULL;

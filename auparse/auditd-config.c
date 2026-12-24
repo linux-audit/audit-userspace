@@ -32,7 +32,6 @@
 #include <fcntl.h>
 #include <libgen.h>
 #include <dirent.h>
-#include <ctype.h>
 #include "common.h"
 
 /* Local prototypes */
@@ -335,29 +334,14 @@ static int log_file_parser(auparse_state_t *au, const char *val, int line,
 static int eoe_timeout_parser(auparse_state_t *au, const char *val, int line,
 		struct daemon_conf *config)
 {
-	const char *ptr = val;
-	unsigned long i;
-
-	/* check that all chars are numbers */
-	for (i=0; ptr[i]; i++) {
-		if (!isdigit((unsigned char)ptr[i])) {
-			audit_msg(au, LOG_ERR,
-				"Value %s should only be numbers - line %d",
-				val, line);
-			return 1;
-		}
-	}
-
-	/* convert to unsigned long */
-	errno = 0;
-	i = strtoul(val, NULL, 10);
-	if (errno) {
+	/* Event timestamps must leave room for the timeout. */
+	if (parse_unsigned_arg(val, 10, LONG_MAX - 1,
+			       &config->end_of_event_timeout)) {
 		audit_msg(au, LOG_ERR,
 			"Error converting string to a number (%s) - line %d",
 			strerror(errno), line);
 		return 1;
 	}
-	config->end_of_event_timeout = i;
 	return 0;
 }
 
