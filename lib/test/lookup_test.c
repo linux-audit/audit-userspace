@@ -24,6 +24,7 @@
 #include <assert.h>
 #include <errno.h>
 #include <stdio.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -432,6 +433,83 @@ test_optab(void)
 #undef I2S
 }
 
+/*
+ * Exercise numeric and symbolic field lookups without loading any rules.
+ * No arguments or return value. An invalid field must not be counted.
+ */
+static void test_rule_fields(void)
+{
+	/* audit_rule_fieldpair_data splits each pair in place. */
+	struct {
+		char pair[48];
+		int filter;
+		unsigned int valid;
+		uint32_t expected;
+	} cases[] = {
+		{ "uid=123junk", AUDIT_FILTER_EXIT, 0, 0 },
+		{ "auid=-1", AUDIT_FILTER_EXIT, 1, UINT32_MAX },
+		{ "auid=unset", AUDIT_FILTER_EXIT, 1, UINT32_MAX },
+		{ "gid=4294967295", AUDIT_FILTER_EXIT, 1, UINT32_MAX },
+		{ "gid=4294967296", AUDIT_FILTER_EXIT, 0, 0 },
+		{ "exit=-EACCES", AUDIT_FILTER_EXIT, 1, (uint32_t)-EACCES },
+		{ "exit=-13x", AUDIT_FILTER_EXIT, 0, 0 },
+		{ "msgtype=1300x", AUDIT_FILTER_USER, 0, 0 },
+		{ "msgtype=SYSCALL", AUDIT_FILTER_USER, 1, AUDIT_SYSCALL },
+		{ "a0=-2147483648", AUDIT_FILTER_EXIT, 1, 0x80000000 },
+		{ "a1=-2147483649", AUDIT_FILTER_EXIT, 0, 0 },
+		{ "a2&0100", AUDIT_FILTER_EXIT, 1, 64 },
+		{ "a3=0xffffffff", AUDIT_FILTER_EXIT, 1, UINT32_MAX },
+		{ "saddr_fam=2x", AUDIT_FILTER_EXIT, 0, 0 },
+		{ "saddr_fam=4294967298", AUDIT_FILTER_EXIT, 0, 0 },
+		{ "inode=4294967296", AUDIT_FILTER_EXIT, 0, 0 },
+		{ "pid=08", AUDIT_FILTER_EXIT, 0, 0 },
+		{ "arch=0xc000003ex", AUDIT_FILTER_EXIT, 0, 0 },
+		{ "arch=0x1c000003e", AUDIT_FILTER_EXIT, 0, 0 },
+		{ "arch=c000003ex", AUDIT_FILTER_EXIT, 0, 0 },
+		{ "arch=c000003e", AUDIT_FILTER_EXIT, 1, 0xc000003e },
+	};
+	struct audit_rule_data *rule = audit_rule_create_data();
+	size_t i;
+
+	assert(rule);
+	for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		int rc;
+
+		audit_rule_init_data(rule);
+		rc = audit_rule_fieldpair_data(&rule, cases[i].pair,
+					       cases[i].filter);
+		assert((rc == 0) == cases[i].valid);
+		assert(rule->field_count == cases[i].valid);
+		if (cases[i].valid)
+			assert(rule->values[0] == cases[i].expected);
+	}
+	audit_rule_free_data(rule);
+}
+
+/*
+ * Check the numeric fallbacks used when syscall or io_uring name lookup
+ * fails. No arguments or return value.
+ */
+static void test_rule_syscalls(void)
+{
+	struct audit_rule_data *rule = audit_rule_create_data();
+	char arch[] = "arch=x86_64";
+
+	assert(rule);
+	assert(audit_rule_fieldpair_data(&rule, arch, AUDIT_FILTER_EXIT) == 0);
+	assert(audit_rule_syscallbyname_data(rule, "1junk") == -1);
+	assert(audit_rule_syscallbyname_data(rule, "4294967297") == -1);
+	assert(rule->mask[0] == 0);
+	assert(audit_rule_syscallbyname_data(rule, "0x1") == 0);
+	assert(rule->mask[0] == AUDIT_BIT(1));
+#ifdef WITH_IO_URING
+	assert(audit_rule_io_uringbyname_data(rule, "2x") == -1);
+	assert(audit_rule_io_uringbyname_data(rule, "2") == 0);
+	assert(rule->mask[0] == (AUDIT_BIT(1) | AUDIT_BIT(2)));
+#endif
+	audit_rule_free_data(rule);
+}
+
 int
 main(void)
 {
@@ -465,5 +543,7 @@ main(void)
 	test_machinetab();
 	test_msg_typetab();
 	test_optab();
+	test_rule_fields();
+	test_rule_syscalls();
 	return EXIT_SUCCESS;
 }

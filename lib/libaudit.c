@@ -24,6 +24,7 @@
 
 #include "config.h"
 #include <stdio.h>
+#include <stdbool.h>
 #include <stdarg.h>
 #include <string.h>
 #include <stdlib.h>
@@ -1046,12 +1047,13 @@ int audit_rule_syscallbyname_data(struct audit_rule_data *rule,
 		return -2;
 	nr = audit_name_to_syscall(scall, machine);
 	if (nr < 0) {
-		if (isdigit((unsigned char)scall[0]))
-			nr = strtol(scall, NULL, 0);
+		unsigned long number;
+
+		if (parse_unsigned_arg(scall, 0, INT_MAX, &number))
+			return -1;
+		nr = number;
 	}
-	if (nr >= 0)
-		return audit_rule_syscall_data(rule, nr);
-	return -1;
+	return audit_rule_syscall_data(rule, nr);
 }
 
 int audit_rule_io_uringbyname_data(struct audit_rule_data *rule,
@@ -1071,13 +1073,16 @@ int audit_rule_io_uringbyname_data(struct audit_rule_data *rule,
 	}
 	nr = audit_name_to_uringop(scall);
 	if (nr < 0) {
-		if (isdigit((unsigned char)scall[0]))
-			nr = strtol(scall, NULL, 0);
+		unsigned long number;
+
+		if (parse_unsigned_arg(scall, 0, INT_MAX, &number))
+			return -1;
+		nr = number;
 	}
-	if (nr >= 0)
-		return audit_rule_syscall_data(rule, nr);
-#endif
+	return audit_rule_syscall_data(rule, nr);
+#else
 	return -1;
+#endif
 }
 
 int audit_rule_interfield_comp_data(struct audit_rule_data **rulep,
@@ -1426,10 +1431,9 @@ int audit_determine_machine(const char *arch)
 		machine = audit_name_to_machine(arch);
 		if (machine < 0) {
 			// See if its numeric
-			unsigned int ival;
-			errno = 0;
-			ival = strtoul(arch, NULL, 16);
-			if (errno)
+			unsigned long ival;
+
+			if (parse_unsigned_arg(arch, 16, UINT32_MAX, &ival))
 				return -4;
 			machine = audit_elf_to_machine(ival);
 		}
@@ -1618,6 +1622,40 @@ static int audit_add_perm_syscalls(int perm, struct audit_rule_data *rule)
 	return rc;
 }
 
+/*
+ * set_rule_number - store a complete numeric field in a kernel rule
+ * @rule: rule whose current field is being populated
+ * @value: text of the field value
+ * @allow_negative: whether the field accepts signed values such as -1
+ *
+ * The kernel stores both signed and unsigned values in 32-bit slots.
+ * Check the range before conversion so that -1 and 0xffffffff represent
+ * the same bits on both 32-bit and 64-bit hosts.
+ * Returns 0 on success or a negative field error on failure.
+ */
+static int set_rule_number(struct audit_rule_data *rule, const char *value,
+			   bool allow_negative)
+{
+	if (allow_negative && *value == '-') {
+		long long number;
+
+		if (parse_signed_arg(value, 0, &number))
+			return errno == ERANGE ? -EAU_FIELDVALTOOBIG :
+				-EAU_FIELDVALNUM;
+		if (number < INT32_MIN)
+			return -EAU_FIELDVALTOOBIG;
+		rule->values[rule->field_count] = (uint32_t)number;
+	} else {
+		unsigned long number;
+
+		if (parse_unsigned_arg(value, 0, UINT32_MAX, &number))
+			return errno == ERANGE ? -EAU_FIELDVALTOOBIG :
+				-EAU_FIELDVALNUM;
+		rule->values[rule->field_count] = number;
+	}
+	return 0;
+}
+
 int audit_rule_fieldpair_data(struct audit_rule_data **rulep, char *pair,
                               int flags)
 {
@@ -1627,6 +1665,7 @@ int audit_rule_fieldpair_data(struct audit_rule_data **rulep, char *pair,
 	int        field;
 	int        vlen;
 	int        offset;
+	int        number_rc = 0;
 	struct audit_rule_data *rule = *rulep, *tmp;
 
 	if (f == NULL)
@@ -1724,25 +1763,15 @@ int audit_rule_fieldpair_data(struct audit_rule_data **rulep, char *pair,
 		case AUDIT_FSUID:
 		case AUDIT_LOGINUID:
 		case AUDIT_OBJ_UID:
-			// Do positive & negative separate for 32 bit systems
-			vlen = strlen(v);
-			if (isdigit((unsigned char)*(v)))
-				rule->values[rule->field_count] =
-					strtoul(v, NULL, 0);
-			else if (vlen >= 2 && *(v)=='-' &&
-						(isdigit((unsigned char)*(v+1))))
-				rule->values[rule->field_count] =
-					strtol(v, NULL, 0);
-			else {
-				if (strcmp(v, "unset") == 0)
-					rule->values[rule->field_count] =
-								4294967295;
-				else if (audit_name_to_uid(v,
+			if (isdigit((unsigned char)v[0]) ||
+			    (v[0] == '-' && isdigit((unsigned char)v[1])))
+				number_rc = set_rule_number(rule, v, true);
+			else if (strcmp(v, "unset") == 0)
+				rule->values[rule->field_count] = UINT32_MAX;
+			else if (audit_name_to_uid(v,
 					&rule->values[rule->field_count])) {
-					audit_msg(LOG_ERR, "Unknown user: %s",
-						v);
-					return -EAU_PRINT_NOTHING;
-				}
+				audit_msg(LOG_ERR, "Unknown user: %s", v);
+				return -EAU_PRINT_NOTHING;
 			}
 			break;
 		case AUDIT_GID:
@@ -1750,29 +1779,20 @@ int audit_rule_fieldpair_data(struct audit_rule_data **rulep, char *pair,
 		case AUDIT_SGID:
 		case AUDIT_FSGID:
 		case AUDIT_OBJ_GID:
-			if (isdigit((unsigned char)*(v)))
-				rule->values[rule->field_count] =
-					strtol(v, NULL, 0);
-			else {
-				if (audit_name_to_gid(v,
+			if (isdigit((unsigned char)v[0]))
+				number_rc = set_rule_number(rule, v, false);
+			else if (audit_name_to_gid(v,
 					&rule->values[rule->field_count])) {
-					audit_msg(LOG_ERR, "Unknown group: %s",
-						v);
-					return -EAU_PRINT_NOTHING;
-				}
+				audit_msg(LOG_ERR, "Unknown group: %s", v);
+				return -EAU_PRINT_NOTHING;
 			}
 			break;
 		case AUDIT_EXIT:
 			if (flags != AUDIT_FILTER_EXIT)
 				return -EAU_EXITONLY;
-			vlen = strlen(v);
-			if (isdigit((unsigned char)*(v)))
-				rule->values[rule->field_count] =
-					strtol(v, NULL, 0);
-			else if (vlen >= 2 && *(v)=='-' &&
-						(isdigit((unsigned char)*(v+1))))
-				rule->values[rule->field_count] =
-					strtol(v, NULL, 0);
+			if (isdigit((unsigned char)v[0]) ||
+			    (v[0] == '-' && isdigit((unsigned char)v[1])))
+				number_rc = set_rule_number(rule, v, true);
 			else {
 				rule->values[rule->field_count] =
 						audit_name_to_errno(v);
@@ -1785,15 +1805,13 @@ int audit_rule_fieldpair_data(struct audit_rule_data **rulep, char *pair,
 					flags != AUDIT_FILTER_USER)
 				return -EAU_MSGTYPEEXCLUDEUSER;
 
-			if (isdigit((unsigned char)*(v)))
+			if (isdigit((unsigned char)v[0]))
+				number_rc = set_rule_number(rule, v, false);
+			else if (audit_name_to_msg_type(v) > 0)
 				rule->values[rule->field_count] =
-					strtol(v, NULL, 0);
+					audit_name_to_msg_type(v);
 			else
-				if (audit_name_to_msg_type(v) > 0)
-					rule->values[rule->field_count] =
-						audit_name_to_msg_type(v);
-				else
-					return -EAU_MSGTYPEUNKNOWN;
+				return -EAU_MSGTYPEUNKNOWN;
 			break;
 		/* These next few are strings */
 		case AUDIT_OBJ_USER:
@@ -1857,20 +1875,14 @@ int audit_rule_fieldpair_data(struct audit_rule_data **rulep, char *pair,
 				return -EAU_ARCHMISPLACED;
 			if (!(op == AUDIT_NOT_EQUAL || op == AUDIT_EQUAL))
 				return -EAU_OPEQNOTEQ;
-			if (isdigit((unsigned char)*(v))) {
-				int machine;
+			if (isdigit((unsigned char)v[0])) {
+				unsigned long elf;
 
-				errno = 0;
-				_audit_elf = strtoul(v, NULL, 0);
-				if (errno)
+				if (parse_unsigned_arg(v, 0, UINT32_MAX, &elf) ||
+				    audit_elf_to_machine(elf) < 0)
 					return -EAU_ELFUNKNOWN;
-
-				// Make sure we have a valid mapping
-				machine = audit_elf_to_machine(_audit_elf);
-				if (machine < 0)
-					return -EAU_ELFUNKNOWN;
-			}
-			else {
+				_audit_elf = elf;
+			} else {
 				const char *arch=v;
 				unsigned int machine, elf;
 				machine = audit_determine_machine(arch);
@@ -1940,10 +1952,11 @@ int audit_rule_fieldpair_data(struct audit_rule_data **rulep, char *pair,
 				return -EAU_FIELDUNAVAIL;
 			if (!(op == AUDIT_NOT_EQUAL || op == AUDIT_EQUAL))
 				return -EAU_OPEQNOTEQ;
-			if (isdigit((unsigned char)*(v)))
-				rule->values[rule->field_count] =
-					strtoul(v, NULL, 0);
-			else
+			if (isdigit((unsigned char)v[0])) {
+				number_rc = set_rule_number(rule, v, false);
+				if (number_rc)
+					return number_rc;
+			} else
 				rule->values[rule->field_count] =
 					audit_name_to_fstype(v);
 			if ((int)rule->values[rule->field_count] == -1) {
@@ -1952,16 +1965,7 @@ int audit_rule_fieldpair_data(struct audit_rule_data **rulep, char *pair,
 			_audit_filterfsadded = 1;
 			break;
 		case AUDIT_ARG0...AUDIT_ARG3:
-			vlen = strlen(v);
-			if (isdigit((unsigned char)*(v)))
-				rule->values[rule->field_count] =
-					strtoul(v, NULL, 0);
-			else if (vlen >= 2 && *(v)=='-' &&
-						(isdigit((unsigned char)*(v+1))))
-				rule->values[rule->field_count] =
-					strtol(v, NULL, 0);
-			else
-				return -EAU_FIELDVALNUM;
+			number_rc = set_rule_number(rule, v, true);
 			break;
 		case AUDIT_SESSIONID:
 			if ((audit_get_features() &
@@ -1971,26 +1975,15 @@ int audit_rule_fieldpair_data(struct audit_rule_data **rulep, char *pair,
 			    flags != AUDIT_FILTER_USER &&
 			    flags != AUDIT_FILTER_EXIT)
 				return -EAU_FIELDNOFILTER;
-			// Do positive & negative separate for 32 bit systems
-			vlen = strlen(v);
-			if (isdigit((unsigned char)*(v)))
-				rule->values[rule->field_count] =
-					strtoul(v, NULL, 0);
-			else if (vlen >= 2 && *(v)=='-' &&
-						(isdigit((unsigned char)*(v+1))))
-				rule->values[rule->field_count] =
-					strtol(v, NULL, 0);
-			else if (strcmp(v, "unset") == 0)
-				rule->values[rule->field_count] = 4294967295;
+			if (strcmp(v, "unset") == 0)
+				rule->values[rule->field_count] = UINT32_MAX;
 			else
-				return -EAU_FIELDVALNUM;
+				number_rc = set_rule_number(rule, v, true);
 			break;
 		case AUDIT_SADDR_FAM:
-			// The value is an address family number, not a name
-			if (!isdigit((unsigned char)*(v)))
-				return -EAU_FIELDVALNUM;
-			rule->values[rule->field_count] = strtoul(v, NULL, 0);
-			if (rule->values[rule->field_count] >= AF_MAX)
+			number_rc = set_rule_number(rule, v, false);
+			if (!number_rc &&
+			    rule->values[rule->field_count] >= AF_MAX)
 				return -EAU_FIELDVALTOOBIG;
 			break;
 		case AUDIT_DEVMAJOR...AUDIT_INODE:
@@ -2008,17 +2001,11 @@ int audit_rule_fieldpair_data(struct audit_rule_data **rulep, char *pair,
 			if (field == AUDIT_PPID && !(flags==AUDIT_FILTER_EXIT))
 				return -EAU_EXITONLY;
 
-			if (!isdigit((unsigned char)*(v)))
-				return -EAU_FIELDVALNUM;
-
-			if (field == AUDIT_INODE)
-				rule->values[rule->field_count] =
-					strtoul(v, NULL, 0);
-			else
-				rule->values[rule->field_count] =
-					strtol(v, NULL, 0);
+			number_rc = set_rule_number(rule, v, false);
 			break;
 	}
+	if (number_rc)
+		return number_rc;
 	rule->field_count++;
 	return 0;
 }
