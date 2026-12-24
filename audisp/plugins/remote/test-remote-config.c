@@ -36,6 +36,32 @@ static void test_parse_uint_accepts_range_limit(void)
 	assert(value == 65535);
 }
 
+/* Check decimal ports and queue limits without changing them on error.
+ * No arguments or return value.
+ */
+static void test_numeric_settings(void)
+{
+	remote_conf_t conf = { 0 };
+	struct nv_pair nv = { .name = "port", .value = "0080" };
+
+	assert(port_parser(&nv, 1, &conf) == 0);
+	assert(conf.port == 80);
+	nv.value = "80tcp";
+	assert(port_parser(&nv, 1, &conf) == 1);
+	nv.value = "";
+	assert(port_parser(&nv, 1, &conf) == 1);
+	nv.value = "65536";
+	assert(port_parser(&nv, 1, &conf) == 1);
+	assert(conf.port == 80);
+
+	nv.name = "queue_depth";
+	nv.value = "1";
+	assert(depth_parser(&nv, 1, &conf) == 0);
+	nv.value = "0";
+	assert(depth_parser(&nv, 1, &conf) == 1);
+	assert(conf.queue_depth == 1);
+}
+
 /*
  * test_legacy_tls_keywords_rejected - keep certificate options unsupported
  *
@@ -97,6 +123,7 @@ int main(void)
 {
 	test_parse_uint_rejects_narrowed_value();
 	test_parse_uint_accepts_range_limit();
+	test_numeric_settings();
 	test_legacy_tls_keywords_rejected();
 	test_tls_psk_hash_parser();
 	return 0;

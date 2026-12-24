@@ -30,8 +30,8 @@
 #include <unistd.h>
 #include <stdlib.h>
 #include <syslog.h>
-#include <ctype.h>
 #include <limits.h>
+#include "common.h"
 #include "remote-config.h"
 
 /* Local prototypes */
@@ -517,39 +517,16 @@ static int server_parser(struct nv_pair *nv, int line,
 static int parse_uint (const struct nv_pair *nv, int line, unsigned int *valp,
 		unsigned int min, unsigned int max)
 {
-	const char *ptr = nv->value;
-	unsigned int i;
 	unsigned long value;
 
-	/* check that all chars are numbers */
-	for (i=0; ptr[i]; i++) {
-		if (!isdigit((unsigned char)ptr[i])) {
-			syslog(LOG_ERR,
-				"Value %s should only be numbers - line %d",
-				nv->value, line);
-			return 1;
-		}
-	}
-
-	/* Validate the conversion before narrowing to the destination type. */
-	errno = 0;
-	value = strtoul(nv->value, NULL, 10);
-	if (errno || value > UINT_MAX) {
-		syslog(LOG_ERR,
-			"Error converting string to a number (%s) - line %d",
-			errno ? strerror(errno) : "out of range", line);
+	if (parse_unsigned_arg(nv->value, 10, max ? max : UINT_MAX, &value)) {
+		syslog(LOG_ERR, "Invalid value %s for %s (%s) - line %d",
+		       nv->value, nv->name, strerror(errno), line);
 		return 1;
 	}
-	/* Check its range */
-	if (min != 0 && value < min) {
+	if (value < min) {
 		syslog(LOG_ERR,
 			"Error - converted number (%s) is too small - line %d",
-			nv->value, line);
-		return 1;
-	}
-	if (max != 0 && value > max) {
-		syslog(LOG_ERR,
-			"Error - converted number (%s) is too large - line %d",
 			nv->value, line);
 		return 1;
 	}

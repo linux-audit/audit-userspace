@@ -34,6 +34,7 @@ noinst_HEADERS = remote-config.h
 man_MANS = audisp-remote.8 audisp-remote.conf.5
 check_PROGRAMS = test-queue test-remote-config
 TESTS = $(check_PROGRAMS)
+test_remote_config_LDADD = ${top_builddir}/common/libaucommon.la
 test_remote_config_CFLAGS = -D_GNU_SOURCE -Wundef ${WFLAGS}
 if HAVE_ASAN
 test_queue_CFLAGS = ${ASAN_FLAGS}
