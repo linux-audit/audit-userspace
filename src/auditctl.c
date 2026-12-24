@@ -687,10 +687,11 @@ static int opt_status(opt_handler_params_t *args)
 static int opt_enabled(opt_handler_params_t *args)
 {
 	int retval = args->retval;
-	if (optarg && ((strcmp(optarg, "0") == 0) ||
-				   (strcmp(optarg, "1") == 0) ||
-				   (strcmp(optarg, "2") == 0))) {
-		if (audit_set_enabled(fd, strtoul(optarg, NULL, 0)) > 0)
+	unsigned long mode;
+
+	/* Preserve the single-digit syntax of -e and -f. */
+	if (!parse_unsigned_arg(optarg, 10, 2, &mode) && !optarg[1]) {
+		if (audit_set_enabled(fd, mode) > 0)
 			audit_request_status(fd);
 		else
 			retval = OPT_ERROR_NO_REPLY;
@@ -705,10 +706,10 @@ static int opt_enabled(opt_handler_params_t *args)
 static int opt_failure(opt_handler_params_t *args)
 {
 	int retval = args->retval;
-	if (optarg && ((strcmp(optarg, "0") == 0) ||
-				   (strcmp(optarg, "1") == 0) ||
-				   (strcmp(optarg, "2") == 0))) {
-		if (audit_set_failure(fd, strtoul(optarg, NULL, 0)) > 0)
+	unsigned long mode;
+
+	if (!parse_unsigned_arg(optarg, 10, 2, &mode) && !optarg[1]) {
+		if (audit_set_failure(fd, mode) > 0)
 			audit_request_status(fd);
 		else {
 			args->finish = 1;
@@ -722,56 +723,49 @@ static int opt_failure(opt_handler_params_t *args)
 	return retval;
 }
 
+/*
+ * set_limit - validate a rate, backlog or wait limit before sending it
+ * @args: option processing state
+ * @name: setting to identify in conversion errors
+ * @set: libaudit setter for the selected limit
+ *
+ * Returns the current option status on success or OPT_ERROR_NO_REPLY.
+ */
+static int set_limit(opt_handler_params_t *args, const char *name,
+		     int (*set)(int, uint32_t))
+{
+	unsigned long value;
+
+	/* The rules file tokenizer splits on spaces, leaving trailing tabs. */
+	if (args->lineno && optarg) {
+		size_t len = strlen(optarg);
+
+		while (len && optarg[len - 1] == '\t')
+			optarg[--len] = '\0';
+	}
+
+	/* Preserve octal and hexadecimal arguments accepted by auditctl. */
+	if (parse_unsigned_arg(optarg, 0, UINT32_MAX, &value)) {
+		audit_msg(LOG_ERR, "Error converting %s value %s", name, optarg);
+		args->finish = 1;
+		return OPT_ERROR_NO_REPLY;
+	}
+	if (set(fd, value) <= 0) {
+		args->finish = 1;
+		return OPT_ERROR_NO_REPLY;
+	}
+	audit_request_status(fd);
+	return args->retval;
+}
+
 static int opt_rate(opt_handler_params_t *args)
 {
-	int retval = args->retval;
-	if (optarg && isdigit((unsigned char)optarg[0])) {
-		uint32_t rate;
-		errno = 0;
-		rate = strtoul(optarg, NULL, 0);
-		if (errno) {
-			args->finish = 1;
-			audit_msg(LOG_ERR, "Error converting rate");
-			return OPT_ERROR_NO_REPLY;
-		}
-		if (audit_set_rate_limit(fd, rate) > 0)
-			audit_request_status(fd);
-		else {
-			args->finish = 1;
-			return OPT_ERROR_NO_REPLY;
-		}
-	} else {
-		audit_msg(LOG_ERR, "Rate must be a numeric value was %s", optarg);
-		retval = OPT_ERROR_NO_REPLY;
-	}
-	return retval;
+	return set_limit(args, "rate", audit_set_rate_limit);
 }
 
 static int opt_backlog(opt_handler_params_t *args)
 {
-	int retval = args->retval;
-	if (optarg && isdigit((unsigned char)optarg[0])) {
-		uint32_t limit;
-		errno = 0;
-		limit = strtoul(optarg, NULL, 0);
-		if (errno) {
-			audit_msg(LOG_ERR, "Error converting backlog");
-			args->finish = 1;
-			return OPT_ERROR_NO_REPLY;
-		}
-		if (audit_set_backlog_limit(fd, limit) > 0)
-			audit_request_status(fd);
-		else {
-			args->finish = 1;
-			return OPT_ERROR_NO_REPLY;
-		}
-	} else {
-		audit_msg(LOG_ERR,
-				  "Backlog must be a numeric value was %s",
-				  optarg);
-		retval = OPT_ERROR_NO_REPLY;
-	}
-	return retval;
+	return set_limit(args, "backlog", audit_set_backlog_limit);
 }
 
 static int opt_list(opt_handler_params_t *args)
@@ -1281,39 +1275,14 @@ static int opt_loginuid(opt_handler_params_t *args)
 
 static int opt_wait_time(opt_handler_params_t *args)
 {
-	int retval = args->retval;
-
 #if HAVE_DECL_AUDIT_VERSION_BACKLOG_WAIT_TIME == 1 || \
   HAVE_DECL_AUDIT_STATUS_BACKLOG_WAIT_TIME == 1
-	if (optarg && isdigit((unsigned char)optarg[0])) {
-		uint32_t bwt;
-		errno = 0;
-		bwt = strtoul(optarg, NULL, 0);
-		if (errno) {
-			audit_msg(LOG_ERR,
-					  "Error converting backlog_wait_time");
-			args->finish = 1;
-			return OPT_ERROR_NO_REPLY;
-		}
-		if (audit_set_backlog_wait_time(fd, bwt) > 0)
-			audit_request_status(fd);
-		else {
-			args->finish = 1;
-			return OPT_ERROR_NO_REPLY;
-		}
-	} else {
-		audit_msg(LOG_ERR,
-				  "Backlog_wait_time must be a numeric value was %s",
-				  optarg);
-		retval = OPT_ERROR_NO_REPLY;
-	}
+	return set_limit(args, "backlog_wait_time", audit_set_backlog_wait_time);
 #else
 	audit_msg(LOG_ERR,
 			  "backlog_wait_time is not supported on your kernel");
-	retval = OPT_ERROR_NO_REPLY;
+	return OPT_ERROR_NO_REPLY;
 #endif
-
-	return retval;
 }
 
 static int opt_reset_lost(opt_handler_params_t *args)
@@ -1499,10 +1468,13 @@ static int setopt(int count, int lineno, char *vars[])
 static char *get_line(FILE *f, char *buf)
 {
 	if (fgets_unlocked(buf, LINE_SIZE, f)) {
-		/* remove newline */
-		char *ptr = strchr(buf, 0x0a);
-		if (ptr)
-			*ptr = 0;
+		/* Remove LF or CRLF before validating the final argument. */
+		char *ptr = strchr(buf, '\n');
+		if (ptr) {
+			if (ptr > buf && ptr[-1] == '\r')
+				ptr--;
+			*ptr = '\0';
+		}
 		return buf;
 	}
 	return NULL;
