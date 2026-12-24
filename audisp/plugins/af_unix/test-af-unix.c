@@ -1,5 +1,5 @@
 /*
- * test-af-unix.c - binary stdin framing tests for audisp-af_unix
+ * test-af-unix.c - stdin framing and socket tests for audisp-af_unix
  * Copyright 2026 Red Hat Inc.
  * All Rights Reserved.
  *
@@ -143,6 +143,36 @@ static void test_fragmented_input(size_t chunk, unsigned int ver,
 	q_close(queue);
 }
 
+/*
+ * Check that a socket left behind by an earlier run is replaced, and that a
+ * regular file at the same path is kept. Returns nothing; failures abort.
+ */
+static void test_leftover_socket(void)
+{
+	char dir[] = "test-af-unix.XXXXXX";
+	char name[sizeof(dir) + 8];
+	struct stat st;
+	int fd;
+
+	assert(mkdtemp(dir));
+	snprintf(name, sizeof(name), "%s/events", dir);
+
+	assert(create_af_unix_socket(name, 0640) == 0);
+	close(sock);
+	assert(lstat(name, &st) == 0 && S_ISSOCK(st.st_mode));
+	assert(create_af_unix_socket(name, 0640) == 0);
+	close(sock);
+	assert(unlink(name) == 0);
+
+	fd = open(name, O_CREAT | O_WRONLY, 0600);
+	assert(fd >= 0);
+	close(fd);
+	assert(create_af_unix_socket(name, 0640) == -1);
+	assert(lstat(name, &st) == 0 && S_ISREG(st.st_mode));
+	assert(unlink(name) == 0);
+	assert(rmdir(dir) == 0);
+}
+
 /* Exercise both protocols and output formats; return zero on success. */
 int main(void)
 {
@@ -166,5 +196,6 @@ int main(void)
 	}
 	assert(dup2(saved_stdin, STDIN_FILENO) == STDIN_FILENO);
 	close(saved_stdin);
+	test_leftover_socket();
 	return 0;
 }
