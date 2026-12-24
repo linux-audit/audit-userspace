@@ -166,6 +166,13 @@ int create_af_unix_socket(const char *spath, int mode)
 	addr.sun_family = AF_UNIX;
 	snprintf(&addr.sun_path[0], 108, "%.107s", spath);
 	len = sizeof(addr);
+
+	// The last run may not have been able to remove its socket, because
+	// it had no capabilities left or was killed. bind() fails if it exists.
+	struct stat st;
+	if (lstat(addr.sun_path, &st) == 0 && S_ISSOCK(st.st_mode))
+		unlink(addr.sun_path);
+
 	rc = bind(sock, (const struct sockaddr *)&addr, len);
 	if (rc < 0) {
 		syslog(LOG_ERR, "Couldn't bind af_unix socket (%s)",
