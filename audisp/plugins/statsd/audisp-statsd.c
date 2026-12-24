@@ -30,7 +30,6 @@
 #include <sys/socket.h>
 #include <netdb.h>
 #include <signal.h>
-#include <errno.h>
 #ifdef HAVE_LIBCAP_NG
 #include <cap-ng.h>
 #endif
@@ -161,16 +160,10 @@ static int load_config(void)
 			char port[64], extra;
 			unsigned long value;
 
-			/* Accept only decimal digits and no trailing text. */
-			if (sscanf(buf, "port = %63[0-9] %c", port,
-				   &extra) != 1) {
-				fprintf(stderr, "bad port format\n");
-				fclose(f);
-				return 1;
-			}
-			errno = 0;
-			value = strtoul(port, NULL, 10);
-			if (errno || value == 0 || value > 65535UL) {
+			/* Reject extra tokens and truncated values. */
+			if (sscanf(buf, "port = %63s %c", port, &extra) != 1 ||
+			    parse_unsigned_arg(port, 10, 65535, &value) ||
+			    value == 0) {
 				fprintf(stderr, "bad port format\n");
 				fclose(f);
 				return 1;
