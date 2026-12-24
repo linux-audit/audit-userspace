@@ -134,6 +134,26 @@ static void test_reaction_parser(void)
 	assert(value == (REACTION_LOG | REACTION_EMAIL));
 }
 
+/*
+ * Exercise decimal weights and preserve the last good value on failure.
+ * No arguments or return value.
+ */
+static void test_weight(void)
+{
+	struct nv_pair nv = { "option_bad_login_weight", "008" };
+	struct ids_conf config = { 0 };
+
+	assert(option_bad_login_weight_parser(&nv, 1, &config) == 0);
+	assert(config.option_bad_login_weight == 8);
+	nv.value = "";
+	assert(option_bad_login_weight_parser(&nv, 1, &config) == 1);
+	nv.value = "8x";
+	assert(option_bad_login_weight_parser(&nv, 1, &config) == 1);
+	nv.value = "2147483648";
+	assert(option_bad_login_weight_parser(&nv, 1, &config) == 1);
+	assert(config.option_bad_login_weight == 8);
+}
+
 /* main - check known and unknown IDS keyword lookups
  *
  * Return: 0 when all assertions pass.
@@ -148,6 +168,7 @@ int main(void)
 	assert(kw_lookup("unknown_ids_keyword") == NULL);
 	assert(kw_lookup("option_session_badness1_reaction_extra") == NULL);
 	test_reaction_parser();
+	test_weight();
 	test_load_config_transaction();
 	return 0;
 }

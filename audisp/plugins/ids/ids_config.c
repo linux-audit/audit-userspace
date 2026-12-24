@@ -30,7 +30,6 @@
 #include <syslog.h>
 #include <fcntl.h>      /* O_NOFOLLOW needs gnu defined */
 #include <limits.h>     /* INT_MAX */
-#include <ctype.h>
 #include <stdlib.h>
 #include "ids_config.h"
 #include "common.h"
@@ -379,34 +378,11 @@ static const struct kw_pair *kw_lookup(const char *val)
 
 static int unsigned_int_parser(struct nv_pair *nv, int line, unsigned int *val)
 {
-	const char *ptr = nv->value;
 	unsigned long i;
 
-	/* check that all chars are numbers */
-	for (i=0; ptr[i]; i++) {
-		if (!isdigit((unsigned char)ptr[i])) {
-			syslog(LOG_ERR,
-				"Value %s should only be numbers - line %d",
-				nv->value, line);
-			return 1;
-		}
-	}
-
-	/* convert to unsigned int */
-	errno = 0;
-	i = strtoul(nv->value, NULL, 10);
-	if (errno) {
-		syslog(LOG_ERR,
-			"Error converting string to a number (%s) - line %d",
-			strerror(errno), line);
-		return 1;
-	}
-
-	/* Check its range */
-	if (i > INT_MAX) {
-		syslog(LOG_ERR,
-			"Error - converted number (%s) is too large - line %d",
-			nv->value, line);
+	if (parse_unsigned_arg(nv->value, 10, INT_MAX, &i)) {
+		syslog(LOG_ERR, "Invalid value %s for %s (%s) - line %d",
+		       nv->value, nv->name, strerror(errno), line);
 		return 1;
 	}
 
