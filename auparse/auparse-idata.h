@@ -29,8 +29,12 @@
 #include "auparse.h"
 #include "auparse-defs.h"
 
+#define MACH_UNSET	(-3)	/* No arch field encountered */
+#define MACH_INVALID	(-2)	/* Error converting the arch field */
+#define MACH_UNKNOWN	(-1)	/* Unrecognized or unsupported architecture */
+
 typedef struct _idata {
-	unsigned int machine;	// The machine type for the event
+	int machine;		// The machine type for the event
 	int syscall;		// The syscall for the event
 	unsigned long long a0;	// arg 0 to the syscall
 	unsigned long long a1;	// arg 1 to the syscall

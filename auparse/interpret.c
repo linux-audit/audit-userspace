@@ -1046,7 +1046,7 @@ static const char *print_syscall(const idata *id)
 	int machine = id->machine, syscall = id->syscall;
 	unsigned long long a0 = id->a0;
 
-	if (machine < 0)
+	if (machine == MACH_UNSET)
 		machine = audit_detect_machine();
 	if (machine < 0) {
 		out = strdup(id->val);

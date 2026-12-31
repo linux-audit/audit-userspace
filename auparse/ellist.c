@@ -27,6 +27,7 @@
 #include <errno.h>
 #include "libaudit.h"
 #include "ellist.h"
+#include "auparse-idata.h"
 #include "interpret.h"
 #include "common.h"
 
@@ -242,19 +243,23 @@ static int parse_up_record(rnode* r)
 				if (r->type == AUDIT_URINGOP)
 					r->machine = MACH_IO_URING;
 				// This has to account for seccomp records
-			} else if ((r->nv.cnt == (2 + offset) ||
+			} else if ((r->nv.cnt == (2 + offset) ||  // syscall
+					// non-subject seccomp
+					r->nv.cnt == (10 + offset) ||
+					// seccomp with a subj field
 					r->nv.cnt == (11 + offset)) &&
-					strcmp(n.name, "arch")== 0){
+					strcmp(n.name, "arch") == 0) {
 				unsigned int ival;
 				errno = 0;
 				ival = strtoul(n.val, NULL, 16);
 				if (errno)
-					r->machine = -2;
+					r->machine = MACH_INVALID;
 				else
 					r->machine = audit_elf_to_machine(ival);
 			} else if ((r->nv.cnt == (3 + offset) ||
+					r->nv.cnt == (11 + offset) ||
 					r->nv.cnt == (12 + offset)) &&
-					strcmp(n.name, "syscall") == 0){
+					strcmp(n.name, "syscall") == 0) {
 				errno = 0;
 				r->syscall = strtoul(n.val, NULL, 10);
 				if (errno)
@@ -368,7 +373,7 @@ int aup_list_append(event_list_t *l, char *record, int list_idx,
 	r->type = 0;
 	r->a0 = 0LL;
 	r->a1 = 0LL;
-	r->machine = -1;
+	r->machine = MACH_UNSET;
 	r->syscall = -1;
 	r->item = l->cnt;
 	r->list_idx = list_idx;
