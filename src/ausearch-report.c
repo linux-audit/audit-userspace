@@ -56,7 +56,7 @@ static auparse_state_t *feed_au = NULL;
 
 
 /* The machine based on elf type */
-static unsigned long machine = -1;
+static int machine = MACH_UNSET;
 static int cur_syscall = -1;
 
 /* The first syscall argument */
@@ -185,7 +185,7 @@ static void output_interpreted_record(const lnode *n, const event *e)
 	char tmp[32];
 
 	// Reset these because each record could be different
-	machine = -1;
+	machine = MACH_UNSET;
 	cur_syscall = -1;
 
 	/* Check and see if we start with a node
@@ -349,13 +349,14 @@ static void report_interpret(char *name, char *val, int comma, int rtype)
 	    rtype == AUDIT_URINGOP) {
 		if (rtype == AUDIT_URINGOP)
 			machine = MACH_IO_URING;
-		else if (machine == (unsigned long)-1)
+		else if (machine == MACH_UNSET)
 			machine = audit_detect_machine();
 		if (*name == 'a' && strcmp(name, "arch") == 0) {
 			unsigned long ival;
 			errno = 0;
 			ival = strtoul(val, NULL, 16);
 			if (errno) {
+				machine = MACH_INVALID;
 				printf("arch conversion error(%s) ", val);
 				return;
 			}
@@ -596,7 +597,8 @@ static void csv_event(auparse_state_t *au,
 		else if (strncmp(item, "suc", 3) == 0)
 			i = 1;
 		else if (auparse_get_field_type(au) == AUPARSE_TYPE_SECCOMP &&
-				strcmp(item, "allow") == 0)
+				(strcmp(item, "allow") == 0 ||
+				 strcmp(item, "log") == 0))
 			i = 1;
 		printf("%s", res[i]);
 	}
@@ -735,7 +737,8 @@ static void text_event(auparse_state_t *au,
 		else if (strncmp(item, "suc", 3) == 0)
 			i = 1;
 		else if (auparse_get_field_type(au) == AUPARSE_TYPE_SECCOMP &&
-				strcmp(item, "allow") == 0)
+				(strcmp(item, "allow") == 0 ||
+				 strcmp(item, "log") == 0))
 			i = 1;
 		printf(" %s ", res[i]);
 	} else
