@@ -34,6 +34,7 @@
  * event goes here. */
 typedef struct {
 	rnode *head;		// List head
+	rnode *tail;		// Last record, independent of the cursor
 	rnode *cur;		// Pointer to current node
 	unsigned int cnt;	// How many items in this list
 

@@ -36,6 +36,7 @@ static const char key_sep[2] = { AUDIT_KEY_SEPARATOR, 0 };
 void aup_list_create(event_list_t *l)
 {
 	l->head = NULL;
+	l->tail = NULL;
 	l->cur = NULL;
 	l->cnt = 0;
 	l->e.milli = 0L;       
@@ -43,19 +44,6 @@ void aup_list_create(event_list_t *l)
 	l->e.serial = 0L;
 	l->e.host = NULL;
 	l->cwd = NULL;
-}
-
-static void aup_list_last(event_list_t *l)
-{
-        register rnode* node;
-	
-	if (l->head == NULL)
-		return;
-
-        node = l->head;
-	while (node->next)
-		node = node->next;
-	l->cur = node;
 }
 
 rnode *aup_list_next(event_list_t *l)
@@ -391,15 +379,13 @@ int aup_list_append(event_list_t *l, char *record, int list_idx,
 		return rc;
 	}
 
-	// if we are at top, fix this up
-	if (l->head == NULL)
+	if (l->tail)
+		l->tail->next = r;
+	else
 		l->head = r;
-	else {	// Otherwise add pointer to newnode
-		aup_list_last(l);
-		l->cur->next = r;
-	}
 
-	// make newnode current
+	// Event completion checks the type of the current record.
+	l->tail = r;
 	l->cur = r;
 	l->cnt++;
 
@@ -437,6 +423,7 @@ void aup_list_clear(event_list_t* l)
 		current=nextnode;
 	}
 	l->head = NULL;
+	l->tail = NULL;
 	l->cur = NULL;
 	l->cnt = 0;
 	l->e.milli = 0L;       

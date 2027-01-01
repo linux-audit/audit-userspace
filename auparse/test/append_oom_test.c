@@ -50,13 +50,14 @@ void *__wrap_malloc(size_t size)
 }
 
 /* Fail node creation or field parsing on record number node. On retry,
- * only the successfully parsed record should be visible in the event.
+ * the final record must follow the one that succeeded.
  */
 static void test_append_oom(unsigned int node, int copy)
 {
 	static const char input[] =
 		"type=SYSCALL msg=audit(1.001:1): arch=c000003e syscall=0\n"
-		"type=PATH msg=audit(1.001:1): item=0 name=\"x\"\n";
+		"type=PATH msg=audit(1.001:1): item=0 name=\"x\"\n"
+		"type=PROCTITLE msg=audit(1.001:1): proctitle=\"x\"\n";
 	auparse_state_t *au = auparse_init(AUSOURCE_BUFFER, input);
 
 	assert(au != NULL);
@@ -69,8 +70,12 @@ static void test_append_oom(unsigned int node, int copy)
 
 	fail_node = 0;
 	assert(auparse_next_event(au) == 1);
-	assert(auparse_get_num_records(au) == 1);
+	assert(auparse_get_num_records(au) == 2);
 	assert(auparse_get_type(au) == (node == 1 ? AUDIT_PATH : AUDIT_SYSCALL));
+	assert(auparse_next_record(au) == 1);
+	assert(auparse_get_type(au) == AUDIT_PROCTITLE);
+	assert(au->le->cur == au->le->tail);
+	assert(auparse_next_record(au) == 0);
 	assert(auparse_next_event(au) == 0);
 	auparse_destroy(au);
 }
