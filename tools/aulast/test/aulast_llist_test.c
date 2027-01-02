@@ -319,7 +319,7 @@ test_repeated_add_remove_with_find(void)
 		TEST_FAIL("new session 2003 should be gone");
 
 	// Verify list is empty
-	if (count_sessions(&l) != 0)
+	if (count_sessions(&l) != 0 || l.tail != NULL)
 		TEST_FAIL("list should be empty after removing all sessions");
 
 	list_first(&l);
@@ -502,8 +502,16 @@ test_append_after_iteration(int simple)
 	if (list_find_session(&l, 1003) != added)
 		TEST_FAIL("should find appended session");
 
+	// Delete the tail and move the cursor before appending again.
+	if (list_delete_cur(&l) != second || l.tail != second)
+		TEST_FAIL("second session should be the new tail");
+	list_first(&l);
+	if (!list_create_session(&l, 1003, 12348, 1004, 200004) ||
+	    first->next != second || second->next != list_get_cur(&l))
+		TEST_FAIL("replacement session should follow the second");
+
 	list_clear(&l);
-	if (l.head != NULL || list_get_cur(&l) != NULL)
+	if (l.head != NULL || l.tail != NULL || list_get_cur(&l) != NULL)
 		TEST_FAIL("list should be empty after cleanup");
 	TEST_PASS();
 	return 1;

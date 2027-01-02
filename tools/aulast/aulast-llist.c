@@ -29,6 +29,7 @@
 void list_create(llist *l)
 {
 	l->head = NULL;
+	l->tail = NULL;
 	l->cur = NULL;
 }
 
@@ -44,20 +45,13 @@ static void list_append(llist *l, lnode *node)
 {
 	node->next = NULL;
 
-	// if we are at top, fix this up
-	if (l->head == NULL)
+	// A session lookup may have moved cur away from the last session.
+	if (l->tail)
+		l->tail->next = node;
+	else
 		l->head = node;
-	else {
-		if (l->cur == NULL)
-			l->cur = l->head;
-		// Make sure we are at the end
-		while (l->cur->next)
-			l->cur = l->cur->next;
 
-		l->cur->next = node;
-	}
-
-	// make newnode current
+	l->tail = node;
 	l->cur = node;
 }
 
@@ -76,6 +70,7 @@ void list_clear(llist* l)
 		current=nextnode;
 	}
 	l->head = NULL;
+	l->tail = NULL;
 	l->cur = NULL;
 }
 
@@ -146,26 +141,23 @@ lnode *list_delete_cur(llist *l)
 	if (l == NULL || l->head == NULL)
 		return NULL;
 
-	prev = cur = l->head;	/* start at the beginning */
+	prev = NULL;
+	cur = l->head;
 	while (cur) {
 		if (cur == l->cur) {
-			// If the first iteration
-			if (prev == l->head && cur == l->head) {
+			if (cur == l->tail)
+				l->tail = prev;
+			if (prev == NULL) {
 				l->head = cur->next;
 				l->cur = cur->next;
-				free((void *)cur->name);
-				free((void *)cur->term);
-				free((void *)cur->host);
-				free(cur);
-				prev = NULL;
 			} else {
 				prev->next = cur->next;
-				free((void *)cur->name);
-				free((void *)cur->term);
-				free((void *)cur->host);
-				free(cur);
 				l->cur = prev;
 			}
+			free((void *)cur->name);
+			free((void *)cur->term);
+			free((void *)cur->host);
+			free(cur);
 			return prev;
 		} else {
 			prev = cur;

@@ -53,6 +53,7 @@ typedef struct _lnode{
  * event goes here. */
 typedef struct {
   lnode *head;		// List head
+  lnode *tail;		// Last session, independent of the cursor
   lnode *cur;		// Pointer to current node
 } llist;
 
