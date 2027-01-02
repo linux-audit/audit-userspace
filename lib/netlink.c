@@ -70,6 +70,28 @@ void audit_close(int fd)
 }
 
 
+/* Validate one sender and decode its message, returning length or -errno. */
+static int decode_reply(struct audit_reply *rep, int len,
+		const struct sockaddr_nl *addr, socklen_t addrlen)
+{
+	if (addrlen != sizeof(*addr)) {
+		audit_msg(LOG_ERR,
+			"Bad address size reading audit netlink socket");
+		return -EPROTO;
+	}
+	if (addr->nl_pid) {
+		audit_msg(LOG_ERR,
+			"Spoofed packet received on audit netlink socket");
+		return -EINVAL;
+	}
+
+	len = adjust_reply(rep, len);
+	if (len == 0)
+		len = -errno;
+	return len;
+}
+
+
 /*
  * This function returns -errno on error, 0 if error response received,
  * and > 0 if packet OK.
@@ -99,21 +121,53 @@ retry:
 				strerror(errno));
 		return -errno;
 	}
-	if (nladdrlen != sizeof(nladdr)) {
-		audit_msg(LOG_ERR, 
-			"Bad address size reading audit netlink socket");
-		return -EPROTO;
-	}
-	if (nladdr.nl_pid) {
-		audit_msg(LOG_ERR, 
-			"Spoofed packet received on audit netlink socket");
-		return -EINVAL;
-	}
+	return decode_reply(rep, len, &nladdr, nladdrlen);
+}
 
-	len = adjust_reply(rep, len);
-	if (len == 0)
-		len = -errno;
-	return len; 
+/*
+ * Read up to n ready datagrams into caller-owned replies. Return the
+ * number received or -errno. An invalid slot becomes a no-op so valid
+ * records on either side remain available and retain their positions.
+ */
+int audit_get_replies(int fd, struct audit_reply **replies, unsigned int n)
+{
+	struct mmsghdr msgs[AUDIT_MAX_REPLIES];
+	struct sockaddr_nl addr[AUDIT_MAX_REPLIES];
+	struct iovec vec[AUDIT_MAX_REPLIES];
+	int rc;
+
+	if (!n || n > AUDIT_MAX_REPLIES)
+		return -EINVAL;
+	for (unsigned int i = 0; i < n; i++) {
+		vec[i].iov_base = &replies[i]->msg;
+		vec[i].iov_len = sizeof(replies[i]->msg);
+		msgs[i] = (struct mmsghdr) { .msg_hdr = {
+			.msg_name = &addr[i],
+			.msg_namelen = sizeof(addr[i]),
+			.msg_iov = &vec[i],
+			.msg_iovlen = 1
+		} };
+	}
+	do {
+		rc = recvmmsg(fd, msgs, n, MSG_DONTWAIT, NULL);
+	} while (rc < 0 && errno == EINTR);
+	if (rc < 0) {
+		int err = errno;
+
+		if (err != EAGAIN)
+			audit_msg(LOG_ERR, "Error receiving audit messages (%s)",
+				  strerror(err));
+		return -err;
+	}
+	for (int i = 0; i < rc; i++) {
+		if (msgs[i].msg_hdr.msg_flags & MSG_TRUNC) {
+			audit_msg(LOG_ERR, "Truncated audit netlink datagram");
+			replies[i]->type = NLMSG_NOOP;
+		} else if (decode_reply(replies[i], msgs[i].msg_len, &addr[i],
+					msgs[i].msg_hdr.msg_namelen) <= 0)
+			replies[i]->type = NLMSG_NOOP;
+	}
+	return rc;
 }
 
 

@@ -85,13 +85,9 @@ static const char *pidfile = AUDIT_RUN_DIR"/auditd.pid";
 static const char *state_file = AUDIT_RUN_DIR"/auditd.state";
 static int init_pipe[2];
 static int do_fork = 1, opt_aggregate_only = 0, config_dir_set = 0;
-/*
- * Small pool of reusable event structures. The netlink handler needs
- * one event while processing the current record and a second for
- * reconfigure work. Keeping them here avoids repeated allocations.
- */
-struct auditd_event event_pool[2];
-static struct auditd_event *cur_event = NULL, *reconfig_ev = NULL;
+/* One extra slot can be held by the asynchronous config manager. */
+static struct auditd_event event_pool[AUDIT_MAX_REPLIES + 1];
+static struct auditd_event *reconfig_ev;
 static ATOMIC_INT hup_info_requested = 0;
 static ATOMIC_INT usr1_info_requested = 0, usr2_info_requested = 0;
 static char subj[SUBJ_LEN];
@@ -106,7 +102,6 @@ static int get_reply(int fd, struct audit_reply *rep, int seq);
 static char *getsubj(char *subj);
 static void report_reconfigure_failure(struct auditd_event *e);
 /* Manage access to the preallocated event pool */
-static struct auditd_event *alloc_pool_event(void);
 int event_is_prealloc(struct auditd_event *e);
 static int make_audit_run_dir(void);
 
@@ -562,27 +557,14 @@ static void tell_parent(int status)
 }
 
 /*
- * alloc_pool_event - return an unused entry from event_pool
- *
- * The pool holds two structures so the netlink handler and the
- * configuration worker can each have one. NULL is returned if both
- * are already in use.
- */
-static struct auditd_event *alloc_pool_event(void)
-{
-	if (cur_event != &event_pool[0] && reconfig_ev != &event_pool[0])
-		return &event_pool[0];
-	if (cur_event != &event_pool[1] && reconfig_ev != &event_pool[1])
-		return &event_pool[1];
-	return NULL;
-}
-
-/*
  * event_is_prealloc - true if 'e' points into event_pool
  */
 int event_is_prealloc(struct auditd_event *e)
 {
-	return e == &event_pool[0] || e == &event_pool[1];
+	for (unsigned int i = 0; i <= AUDIT_MAX_REPLIES; i++)
+		if (e == &event_pool[i])
+			return 1;
+	return 0;
 }
 
 /*
@@ -602,98 +584,79 @@ static void report_reconfigure_failure(struct auditd_event *e)
 	cleanup_event(e);
 }
 
+/* Take one nonblocking set of ready messages, then yield to libev. */
 static void netlink_handler(struct ev_loop *loop, struct ev_io *io,
 			int revents)
 {
-	int rc = 1, cnt = 0;
+	struct auditd_event *events[AUDIT_MAX_REPLIES];
+	struct audit_reply *replies[AUDIT_MAX_REPLIES];
+	int n, slots = 0;
+	int limit = AUDIT_MAX_REPLIES;
 
-	// Try to get all the events that are waiting but yield after 4 to
-	// let other handlers run. Four should cover file watch events.
-	while (rc > 0 && cnt < 4) {
-		if (cur_event == NULL) {
-			cur_event = alloc_pool_event();
-			if (cur_event == NULL) {
-				char emsg[DEFAULT_BUF_SZ];
-				if (*subj)
-					snprintf(emsg, sizeof(emsg),
-			"op=error-halt auid=%u pid=%d subj=%s res=failed",
-						audit_getloginuid(),
-						getpid(), subj);
+	/* Keep per-write synchronized logging on the single-record path. */
+	if (config.flush == FT_DATA || config.flush == FT_SYNC)
+		limit = 1;
+	for (int i = 0; slots < limit; i++) {
+		if (&event_pool[i] == reconfig_ev)
+			continue;
+		event_pool[i].ack_func = NULL;
+		events[slots] = &event_pool[i];
+		replies[slots++] = &event_pool[i].reply;
+	}
+	n = audit_get_replies(fd, replies, slots);
+	for (int i = 0; i < n; i++) {
+		struct auditd_event *cur_event = events[i];
+
+		switch (cur_event->reply.type)
+		{	/* Don't process these */
+		case NLMSG_NOOP:
+		case NLMSG_DONE:
+		case NLMSG_ERROR:
+		case AUDIT_GET: /* Or these */
+		case AUDIT_WATCH_INS...AUDIT_WATCH_LIST:
+		case AUDIT_ADD_RULE...AUDIT_GET_FEATURE:
+		case AUDIT_FIRST_DAEMON...AUDIT_LAST_DAEMON:
+		case AUDIT_REPLACE:
+			break;
+		case AUDIT_SIGNAL_INFO:
+			if (hup_info_requested) {
+				audit_msg(LOG_DEBUG,
+			    "HUP detected, starting config manager");
+				if (reconfig_ev != NULL) {
+					audit_msg(LOG_ERR,
+					  "Reconfiguration already in progress, "
+					  "no config changes");
+					report_reconfigure_failure(cur_event);
+				} else if (start_config_manager(cur_event))
+					report_reconfigure_failure(cur_event);
 				else
-					snprintf(emsg, sizeof(emsg),
-				 "op=error-halt auid=%u pid=%d res=failed",
-						 audit_getloginuid(),
-						 getpid());
-				EV_STOP ();
-				send_audit_event(AUDIT_DAEMON_ABORT, emsg);
-				audit_msg(LOG_ERR,
-				  "Cannot allocate audit reply, exiting");
-				shutdown_events();
-				if (pidfile)
-					unlink(pidfile);
-				shutdown_dispatcher();
-				return;
+					reconfig_ev = cur_event;
+				hup_info_requested = 0;
+			} else if (usr1_info_requested) {
+				char usr1[MAX_AUDIT_MESSAGE_LENGTH];
+			audit_format_signal_info(usr1, sizeof(usr1),
+						 "rotate-logs",
+						 &cur_event->reply,
+						 "success");
+			send_audit_event(AUDIT_DAEMON_ROTATE, usr1);
+				usr1_info_requested = 0;
+			} else if (usr2_info_requested) {
+				char usr2[MAX_AUDIT_MESSAGE_LENGTH];
+			audit_format_signal_info(usr2, sizeof(usr2),
+						 "resume-logging",
+						 &cur_event->reply,
+						 "success");
+				resume_logging();
+				libdisp_resume();
+				send_audit_event(AUDIT_DAEMON_RESUME,
+						 usr2);
+				usr2_info_requested = 0;
 			}
-			cur_event->ack_func = NULL;
+			break;
+		default:
+			distribute_event(cur_event);
+			break;
 		}
-
-		rc = audit_get_reply(fd, &cur_event->reply,
-			    GET_REPLY_NONBLOCKING, 0);
-		if (rc > 0) {
-			switch (cur_event->reply.type)
-			{	/* Don't process these */
-			case NLMSG_NOOP:
-			case NLMSG_DONE:
-			case NLMSG_ERROR:
-			case AUDIT_GET: /* Or these */
-			case AUDIT_WATCH_INS...AUDIT_WATCH_LIST:
-			case AUDIT_ADD_RULE...AUDIT_GET_FEATURE:
-			case AUDIT_FIRST_DAEMON...AUDIT_LAST_DAEMON:
-			case AUDIT_REPLACE:
-				break;
-			case AUDIT_SIGNAL_INFO:
-				if (hup_info_requested) {
-					audit_msg(LOG_DEBUG,
-				    "HUP detected, starting config manager");
-					if (reconfig_ev != NULL) {
-						audit_msg(LOG_ERR,
-						  "Reconfiguration already in progress, "
-						  "no config changes");
-						report_reconfigure_failure(cur_event);
-					} else if (start_config_manager(cur_event))
-						report_reconfigure_failure(cur_event);
-					else
-						reconfig_ev = cur_event;
-					cur_event = NULL;
-					hup_info_requested = 0;
-				} else if (usr1_info_requested) {
-					char usr1[MAX_AUDIT_MESSAGE_LENGTH];
-				audit_format_signal_info(usr1, sizeof(usr1),
-							 "rotate-logs",
-							 &cur_event->reply,
-							 "success");
-				send_audit_event(AUDIT_DAEMON_ROTATE, usr1);
-					usr1_info_requested = 0;
-				} else if (usr2_info_requested) {
-					char usr2[MAX_AUDIT_MESSAGE_LENGTH];
-				audit_format_signal_info(usr2, sizeof(usr2),
-							 "resume-logging",
-							 &cur_event->reply,
-							 "success");
-					resume_logging();
-					libdisp_resume();
-					send_audit_event(AUDIT_DAEMON_RESUME,
-							 usr2);
-					usr2_info_requested = 0;
-				}
-				break;
-			default:
-				distribute_event(cur_event);
-				cur_event = NULL;
-				break;
-			}
-		}
-		cnt++;
 	}
 }
 

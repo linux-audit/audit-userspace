@@ -133,6 +133,16 @@ const char *audit_perm_to_name(int perm);
 
 AUDIT_HIDDEN_END
 
+/* One receive pass bounds both the ready records and log vectors. */
+#ifndef AUDIT_MAX_REPLIES
+#define AUDIT_MAX_REPLIES 8
+#endif
+#if AUDIT_MAX_REPLIES < 1
+#error Invalid receive limit
+#endif
+struct audit_reply;
+int audit_get_replies(int fd, struct audit_reply **replies, unsigned int n);
+
 // libaudit.c
 struct audit_rule_data;	// Forward declaration to prevent warnings
 int _audit_parse_syscall(const char *optarg, struct audit_rule_data *rule);
