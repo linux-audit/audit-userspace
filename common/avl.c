@@ -1,4 +1,4 @@
-/* avl.c -- AVL tree support for the IDS plugin
+/* avl.c -- Internal AVL tree support
  * Copyright 2021,2023 Steve Grubb.
  * All Rights Reserved.
  *
