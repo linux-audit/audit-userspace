@@ -18,6 +18,7 @@
  * Boston, MA 02110-1335, USA.
  */
 
+#include <assert.h>
 #include <stdio.h>
 #include <string.h>
 #include "ausearch-string.h"
@@ -38,11 +39,49 @@ int print_list(void)
 	return cnt;
 }
 
+/* Check lookup and stable hit ordering for count strings. No return value. */
+static void test_summary(unsigned int count)
+{
+	slist list;
+	snode n = { .str = strdup("first"), .hits = 1 };
+	snode *node;
+	unsigned int i;
+	char name[32];
+
+	slist_create(&list);
+	assert(n.str && slist_append(&list, &n) == 0);
+	assert(slist_add_if_uniq(&list, "first") == 0);
+	for (i = count; i > 0; i--) {
+		snprintf(name, sizeof(name), "file-%u", i);
+		assert(slist_add_if_uniq(&list, name) == 1);
+	}
+	assert(slist_add_if_uniq(&list, "file-1") == 0);
+	slist_sort_by_hits(&list);
+	assert(strcmp(list.head->str, "first") == 0);
+	assert(strcmp(list.head->next->str, "file-1") == 0);
+	assert(slist_add_if_uniq(&list, "file-1") == 0);
+	assert(list.cur == list.head->next && list.cur->hits == 3);
+	assert(slist_add_if_uniq(&list, "last") == 1);
+	node = list.head->next->next;
+	for (i = count; i > 1; i--) {
+		snprintf(name, sizeof(name), "file-%u", i);
+		assert(node && strcmp(node->str, name) == 0);
+		node = node->next;
+	}
+	assert(node == list.last && strcmp(node->str, "last") == 0);
+	assert(node->next == NULL && list.cnt == count + 2);
+	slist_clear(&list);
+	assert(slist_add_if_uniq(&list, "first") == 1);
+	slist_clear(&list);
+}
+
 int main(void)
 {
 	snode n, *node;
 	int rc, i = 0;
 
+	test_summary(5);
+	test_summary(512);
 	slist_create(&s);
 
 	// This first test checks to see if list is

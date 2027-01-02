@@ -30,6 +30,7 @@
 
 void slist_create(slist *l)
 {
+	l->index = (avl_tree_t){ 0 };
 	l->head = NULL;
 	l->cur = NULL;
 	l->last = NULL;
@@ -42,6 +43,26 @@ snode *slist_next(slist *l)
 		return NULL;
 	l->cur = l->cur->next;
 	return l->cur;
+}
+
+/* Compare summary nodes a and b in the same byte order as strcmp. */
+static int compare_str(void *a, void *b)
+{
+	const snode *left = a, *right = b;
+
+	return strcmp(left->str, right->str);
+}
+
+/* Index node in l. Plain appends can repeat a string, in which case
+ * avl_insert leaves the first occurrence in the index. Returns nothing.
+ */
+static void index_string(slist *l, snode *node)
+{
+	if (node->str) {
+		avl_t *first = avl_insert(&l->index, &node->avl);
+
+		(void)first;
+	}
 }
 
 int slist_append(slist *l, const snode *node)
@@ -64,6 +85,8 @@ int slist_append(slist *l, const snode *node)
 
 	newnode->hits = node->hits;
 	newnode->next = NULL;
+	if (l->index.compar)
+		index_string(l, newnode);
 
 	// if the top is empty, add it there
 	if (l->head == NULL) {
@@ -94,10 +117,7 @@ void slist_clear(slist* l)
 		free(current);
 		current=nextnode;
 	}
-	l->head = NULL;
-	l->cur = NULL;
-	l->last = NULL;
-	l->cnt = 0;
+	slist_create(l);
 }
 
 int slist_add_if_uniq(slist *l, const char *str)
@@ -108,14 +128,18 @@ int slist_add_if_uniq(slist *l, const char *str)
 	if (str == NULL)
 		return -1;
 
-	cur = l->head;
-	while (cur) {
-		if (strcmp(str, cur->str) == 0) {
-			cur->hits++;
-			l->cur = cur;
-			return 0;
-		} else
-			cur = cur->next;
+	// Per-event paths and keys only append. Index summary lists on demand.
+	if (!l->index.compar) {
+		avl_init(&l->index, compare_str);
+		for (cur = l->head; cur; cur = cur->next)
+			index_string(l, cur);
+	}
+	sn.str = (char *)str;
+	cur = (snode *)avl_search(&l->index, &sn.avl);
+	if (cur) {
+		cur->hits++;
+		l->cur = cur;
+		return 0;
 	}
 
 	/* No matches, append to the end */
@@ -249,13 +273,15 @@ void slist_sort_by_hits(slist *l)
 	// of the old algorithm cause slowness. The value chosen
 	// below is just a guess. At 100, the old algorithm is
 	// faster. At 1000, the new one is 5x faster.
-	if (l->cnt < 200) {
+	if (l->cnt < 200)
 		old_sort_by_hits(l);
-		return;
+	else {
+		slist_merge_sort(&l->head);
+		l->cur = l->head;
 	}
 
-	slist_merge_sort(&l->head);
-
-	// End with cur pointing at first record
-	l->cur = l->head;
+	// Sorting changes traversal order but leaves the string index intact.
+	l->last = l->head;
+	while (l->last->next)
+		l->last = l->last->next;
 }

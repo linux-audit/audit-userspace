@@ -46,8 +46,9 @@ ilist_alloc_test_SOURCES = ilist_alloc_test.c
 lol_alloc_test_CFLAGS = ${AM_CFLAGS} -I${top_srcdir}/common \
 	-I${top_srcdir}/auparse
 lol_alloc_test_SOURCES = lol_alloc_test.c
-slist_test_LDADD = ${top_builddir}/src/ausearch-string.o
-slist_test_DEPENDENCIES = ${top_builddir}/src/ausearch-string.o
+lol_alloc_test_LDADD = ${top_builddir}/common/libavl.la
+slist_test_LDADD = ${top_builddir}/src/ausearch-string.o \
+	${top_builddir}/common/libavl.la
 format_event_test_CFLAGS = ${AM_CFLAGS} -D_REENTRANT -fno-strict-aliasing \
 	-I${top_srcdir}/common -I${top_srcdir}/auparse \
 	-I${top_srcdir}/audisp -I${top_srcdir}/src/libev

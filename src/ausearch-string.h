@@ -26,10 +26,12 @@
 #define AUSTRING_HEADER
 
 #include "config.h"
+#include "avl.h"
 
 /* This is the node of the linked list. message & item are the only elements
  * at this time. Any data elements that are per item goes here. */
 typedef struct _snode{
+  avl_t avl;		// First for lookup by string in summary lists
   char *str;		// The string
   char *key;		// The key string
   unsigned int hits;	// Number of times this string was attempted to be added
@@ -41,8 +43,9 @@ typedef struct _snode{
 typedef struct {
   snode *head;		// List head
   snode *cur;		// Pointer to current node
-  snode *last;		// Pointer to current node
+  snode *last;		// Last node in traversal order
   unsigned int cnt;	// How many items in this list
+  avl_tree_t index;	// Enabled by slist_add_if_uniq
 } slist;
 
 void slist_create(slist *l);
