@@ -50,6 +50,8 @@ static void assert_list(const ilist *list, const int *numbers, size_t count)
 	for (i = 0; i < count; i++) {
 		assert(node != NULL);
 		assert(node->num == numbers[i]);
+		if (i + 1 == count)
+			assert(node == list->tail);
 		node = node->next;
 	}
 	assert(node == NULL);
@@ -80,6 +82,10 @@ static void test_failed_insertions(void)
 	assert_list(&list, expected, 3);
 
 	fail_alloc = 0;
+	assert(ilist_add_if_uniq(&list, 4, 0) == 1);
+	assert(ilist_add_if_uniq(&list, 9, 0) == 1);
+	assert(ilist_add_if_uniq(&list, 4, 0) == 0);
+	assert(list.head->next->hits == 2 && list.tail->num == 9);
 	ilist_clear(&list);
 }
 

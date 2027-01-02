@@ -26,10 +26,12 @@
 #define AUINT_HEADER
 
 #include "config.h"
+#include "avl.h"
 
 /* This is the node of the linked list. Number & item are the only elements
  * at this time. Any data elements that are per item goes here. */
 typedef struct _int_node{
+  avl_t avl;		// First for lookup by number in summary lists
   int num;		// The number
   unsigned int hits;	// The number of times this was attempted to be added
   int aux1;		// Extra spot for data
@@ -40,8 +42,10 @@ typedef struct _int_node{
  * event goes here. */
 typedef struct {
   int_node *head;		// List head
+  int_node *tail;		// Last node in traversal order
   int_node *cur;		// Pointer to current node
   unsigned int cnt;	// How many items in this list
+  avl_tree_t index;	// Used for out-of-order summary values
 } ilist;
 
 void ilist_create(ilist *l);
@@ -51,7 +55,7 @@ static inline int_node *ilist_get_cur(const ilist *l) { return l->cur; }
 int ilist_append(ilist *l, int num, unsigned int hits, int aux);
 void ilist_clear(ilist* l);
 
-/* append a number if its not already on the list */
+/* Count a number in a numerically ordered list, before sorting by hits. */
 int ilist_add_if_uniq(ilist *l, int num, int aux);
 void ilist_sort_by_hits(ilist *l);
 

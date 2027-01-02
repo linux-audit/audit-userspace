@@ -18,8 +18,44 @@
  * Boston, MA 02110-1335, USA.
  */
 
+#include <assert.h>
+#include <limits.h>
 #include <stdio.h>
 #include "ausearch-int.h"
+
+/* Check transitions between increasing and out-of-order counts.
+ * Takes no arguments and aborts on a broken link or incorrect count.
+ */
+static void test_indexed_counts(void)
+{
+	ilist l;
+	int_node *node;
+	int i;
+
+	ilist_create(&l);
+	for (i = 0; i < 512; i += 2)
+		assert(ilist_add_if_uniq(&l, i, i) == 1);
+	// A hit on the tail must not move the caller's cursor.
+	ilist_first(&l);
+	assert(ilist_add_if_uniq(&l, 510, 0) == 0);
+	assert(l.cur == l.head && l.tail->hits == 2);
+	assert(ilist_add_if_uniq(&l, INT_MAX, 0) == 1);
+	for (i = 511; i > 0; i -= 2)
+		assert(ilist_add_if_uniq(&l, i, i) == 1);
+	assert(ilist_add_if_uniq(&l, INT_MIN, 0) == 1);
+	assert(l.head->num == INT_MIN && l.tail->num == INT_MAX);
+	assert(l.cnt == 514);
+	node = l.head->next;
+	for (i = 0; i < 512; i++) {
+		assert(ilist_add_if_uniq(&l, i, -1) == 0);
+		assert(node && node->num == i && node->aux1 == i);
+		assert(node->hits == (i == 510 ? 3 : 2));
+		node = node->next;
+	}
+	assert(node == l.tail && !node->next);
+	ilist_clear(&l);
+	assert(!l.head && !l.tail && !l.index.root);
+}
 
 int main(void)
 {
@@ -27,6 +63,7 @@ int main(void)
 	ilist e;
 	int_node *node;
 
+	test_indexed_counts();
 	ilist_create(&e);
 
 	// This first test checks to see if list is 

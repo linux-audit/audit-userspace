@@ -40,9 +40,10 @@ dist_check_SCRIPTS = ausearch_options_test.sh ausearch_checkpoint_test.sh \
 EXTRA_DIST = ausearch_avc_short_comm.log
 nvpair_test_LDADD = ${top_builddir}/src/ausearch-nvpair.o \
 	${top_builddir}/common/libavl.la
-ilist_test_LDADD = ${top_builddir}/src/ausearch-int.o
-ilist_test_DEPENDENCIES = ${top_builddir}/src/ausearch-int.o
+ilist_test_LDADD = ${top_builddir}/src/ausearch-int.o \
+	${top_builddir}/common/libavl.la
 ilist_alloc_test_SOURCES = ilist_alloc_test.c
+ilist_alloc_test_LDADD = ${top_builddir}/common/libavl.la
 lol_alloc_test_CFLAGS = ${AM_CFLAGS} -I${top_srcdir}/common \
 	-I${top_srcdir}/auparse
 lol_alloc_test_SOURCES = lol_alloc_test.c

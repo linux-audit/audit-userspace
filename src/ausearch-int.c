@@ -26,9 +26,19 @@
 #include <stdlib.h>
 #include "ausearch-int.h"
 
+/* Compare integer nodes a and b, returning -1, 0 or 1 without overflow. */
+static int compare_num(void *a, void *b)
+{
+	const int_node *left = a, *right = b;
+
+	return (left->num > right->num) - (left->num < right->num);
+}
+
 void ilist_create(ilist *l)
 {
+	avl_init(&l->index, compare_num);
 	l->head = NULL;
+	l->tail = NULL;
 	l->cur = NULL;
 	l->cnt = 0;
 }
@@ -64,6 +74,14 @@ static int_node *ilist_alloc_node(int num, unsigned int hits, int aux)
 	return newnode;
 }
 
+/* Index node in l, keeping the first entry for repeated numbers. */
+static void index_number(ilist *l, int_node *node)
+{
+	avl_t *first = avl_insert(&l->index, &node->avl);
+
+	(void)first;
+}
+
 int ilist_append(ilist *l, int num, unsigned int hits, int aux)
 {
 	int_node* newnode;
@@ -72,13 +90,14 @@ int ilist_append(ilist *l, int num, unsigned int hits, int aux)
 	if (newnode == NULL)
 		return 1;
 
-	// if we are at top, fix this up
-	if (l->head == NULL)
+	if (l->index.root)
+		index_number(l, newnode);
+	if (l->tail)
+		l->tail->next = newnode;
+	else
 		l->head = newnode;
-	else	// Otherwise add pointer to newnode
-		l->cur->next = newnode;
 
-	// make newnode current
+	l->tail = newnode;
 	l->cur = newnode;
 	l->cnt++;
 
@@ -99,47 +118,51 @@ void ilist_clear(ilist* l)
 		free(current);
 		current=nextnode;
 	}
-	l->head = NULL;
-	l->cur = NULL;
-	l->cnt = 0;
+	ilist_create(l);
 }
 
 int ilist_add_if_uniq(ilist *l, int num, int aux)
 {
-	register int_node *cur, *prev;
-	int_node *newnode;
+	int_node *cur, *newnode;
+	int_node **link = &l->head;
+	avl_t *entry;
 
-	prev = cur = l->head;
-	while (cur) {
+	// Increasing PIDs and repeats of the newest PID need no search.
+	if (!l->tail || num > l->tail->num)
+		return ilist_append(l, num, 1, aux) ? -1 : 1;
+	if (num == l->tail->num) {
+		l->tail->hits++;
+		return 0;
+	}
+
+	// Build the index only when a value arrives out of numeric order.
+	if (!l->index.root) {
+		for (cur = l->head; cur; cur = cur->next)
+			index_number(l, cur);
+	}
+
+	// Each right turn gives a closer predecessor in the ordered list.
+	// Preserve numeric order so equal hit counts print in that order.
+	entry = l->index.root;
+	while (entry) {
+		cur = (int_node *)entry;
 		if (cur->num == num) {
 			cur->hits++;
 			return 0;
-		} else if (num > cur->num) {
-			prev = cur;
-			cur = cur->next;
-		} else {
-			newnode = ilist_alloc_node(num, 1, aux);
-			if (newnode == NULL)
-				return -1;
-
-			// Link after alloc so failed insert leaves l intact
-			newnode->next = cur;
-			if (cur == l->head)
-				l->head = newnode;
-			else
-				prev->next = newnode;
-			l->cur = newnode;
-			l->cnt++;
-			return 1;
 		}
+		if (num > cur->num)
+			link = &cur->next;
+		entry = entry->avl_link[num > cur->num];
 	}
 
-	if (prev)
-		l->cur = prev;
-
-	/* No matches, append to the end */
-	if (ilist_append(l, num, 1, aux))
+	newnode = ilist_alloc_node(num, 1, aux);
+	if (newnode == NULL)
 		return -1;
+	index_number(l, newnode);
+	newnode->next = *link;
+	*link = newnode;
+	l->cur = newnode;
+	l->cnt++;
 	return 1;
 }
 
@@ -179,6 +202,7 @@ void ilist_sort_by_hits(ilist *l)
 		prev = cur;
 		cur = cur->next;
 	}
+	l->tail = cur;
 	// End with cur pointing at first record
 	l->cur = l->head;
 }
