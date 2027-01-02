@@ -1,5 +1,5 @@
 /*
-* ausearch-nvpair.c - Minimal linked list library for name-value pairs
+* ausearch-nvpair.c - UID to user name cache
 * Copyright (c) 2006-08 Red Hat Inc.
 * All Rights Reserved. 
 *
@@ -27,11 +27,18 @@
 #include "ausearch-nvpair.h"
 
 
+/* Compare cache entries a and b by UID, returning -1, 0 or 1. */
+static int compare_uid(void *a, void *b)
+{
+	const nvnode *left = a, *right = b;
+
+	return (left->val > right->val) - (left->val < right->val);
+}
+
 void search_list_create(nvlist *l)
 {
-	l->head = NULL;
+	avl_init(&l->index, compare_uid);
 	l->cur = NULL;
-	l->cnt = 0;
 }
 
 int search_list_append(nvlist *l, nvnode *node)
@@ -42,53 +49,39 @@ int search_list_append(nvlist *l, nvnode *node)
 
 	newnode->name = node->name;
 	newnode->val = node->val;
-	newnode->next = NULL;
-
-	// if we are at top, fix this up
-	if (l->head == NULL)
-		l->head = newnode;
-	else {	// Add pointer to newnode and make sure we are at the end
-		while (l->cur->next)
-			l->cur = l->cur->next;
-		l->cur->next = newnode;
+	if (avl_insert(&l->index, &newnode->avl) != &newnode->avl) {
+		// Keep the first mapping. The caller still owns node->name.
+		free(newnode);
+		return 1;
 	}
 
-	// make newnode current
 	l->cur = newnode;
-	l->cnt++;
-
 	return 0;
 }
 
 int search_list_find_val(nvlist *l, long val)
 {
-        register nvnode* node = l->head;
+	nvnode key = { .val = val };
+	nvnode *node;
 
-	while (node) {
-		if (node->val == val) {
-			l->cur = node;
-			return 1;
-		}
-		else
-			node = node->next;
-	}
-	return 0;
+	// Consecutive fields in an event often name the same user.
+	if (l->cur && l->cur->val == val)
+		return 1;
+	node = (nvnode *)avl_search(&l->index, &key.avl);
+	if (node == NULL)
+		return 0;
+	l->cur = node;
+	return 1;
 }
 
 void search_list_clear(nvlist* l)
 {
-	nvnode* nextnode;
-	register nvnode* current;
+	while (l->index.root) {
+		nvnode *current = (nvnode *)avl_remove(&l->index, l->index.root);
 
-	current = l->head;
-	while (current) {
-		nextnode=current->next;
 		free(current->name);
 		free(current);
-		current=nextnode;
 	}
-	l->head = NULL;
 	l->cur = NULL;
-	l->cnt = 0;
 }
 

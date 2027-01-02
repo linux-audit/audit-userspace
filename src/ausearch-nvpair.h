@@ -26,22 +26,19 @@
 #define AUNVPAIR_HEADER
 
 #include "config.h"
+#include "avl.h"
 #include <sys/types.h>
 
-/* This is the node of the linked list. message & item are the only elements
- * at this time. Any data elements that are per item goes here. */
+/* Each cached name is keyed by its numeric UID. */
 typedef struct _nvnode{
+  avl_t avl;		// Must be first for AVL callbacks
   char *name;		// The name string
   long val;		// The value field
-  struct _nvnode* next;	// Next nvpair node pointer
 } nvnode;
 
-/* This is the linked list head. Only data elements that are 1 per
- * event goes here. */
 typedef struct {
-  nvnode *head;		// List head
+  avl_tree_t index;
   nvnode *cur;		// Pointer to current node
-  unsigned int cnt;	// How many items in this list
 } nvlist;
 
 void search_list_create(nvlist *l);

@@ -19,14 +19,15 @@
 #   Steve Grubb <sgrubb@redhat.com>
 #
 
-AM_CPPFLAGS = -I${top_srcdir} -I${top_srcdir}/lib -I${top_srcdir}/src
+AM_CPPFLAGS = -I${top_srcdir} -I${top_srcdir}/lib -I${top_srcdir}/src \
+	-I${top_srcdir}/common
 AM_CFLAGS = -D_GNU_SOURCE -Wno-pointer-sign ${WFLAGS}
 AM_LDFLAGS =
 if HAVE_ASAN
 AM_CFLAGS += ${ASAN_FLAGS}
 AM_LDFLAGS += ${ASAN_FLAGS}
 endif
-check_PROGRAMS = ilist_test slist_test format_event_test \
+check_PROGRAMS = ilist_test slist_test nvpair_test format_event_test \
 	auditd_config_alloc_test ausearch_checkpt_test auditd_dispatch_test \
 	ilist_alloc_test auditd_config_manager_test auditd_log_test \
 	auditd_reconfigure_test \
@@ -37,6 +38,8 @@ TESTS = $(check_PROGRAMS) ausearch_options_test.sh ausearch_checkpoint_test.sh \
 dist_check_SCRIPTS = ausearch_options_test.sh ausearch_checkpoint_test.sh \
 	ausearch_avc_short_comm_test.sh enriched_interpretations_test.sh
 EXTRA_DIST = ausearch_avc_short_comm.log
+nvpair_test_LDADD = ${top_builddir}/src/ausearch-nvpair.o \
+	${top_builddir}/common/libavl.la
 ilist_test_LDADD = ${top_builddir}/src/ausearch-int.o
 ilist_test_DEPENDENCIES = ${top_builddir}/src/ausearch-int.o
 ilist_alloc_test_SOURCES = ilist_alloc_test.c
