@@ -1,3 +1,7 @@
 ## This is to check if the system is making or receiving connections
 ## externally
 -a always,exit -F arch=b64 -S accept,accept4,connect -F key=external-access
+## TCP Fast Open sends data and connects in one call, without connect.
+## MSG_FASTOPEN (0x20000000) is in a3 of sendto and sendmmsg, a2 of sendmsg.
+-a always,exit -F arch=b64 -S sendto,sendmmsg -F a3&0x20000000 -F key=external-access
+-a always,exit -F arch=b64 -S sendmsg -F a2&0x20000000 -F key=external-access
