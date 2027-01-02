@@ -53,6 +53,17 @@ static void test_indexed_counts(void)
 		node = node->next;
 	}
 	assert(node == l.tail && !node->next);
+	ilist_sort_by_hits(&l);
+	assert(l.head->num == 510 && l.cur == l.head);
+	node = l.head->next;
+	for (i = 0; i < 512; i++) {
+		if (i == 510)
+			continue;
+		assert(node && node->num == i);
+		node = node->next;
+	}
+	assert(node->num == INT_MIN && node->next == l.tail);
+	assert(l.tail->num == INT_MAX && !l.tail->next);
 	ilist_clear(&l);
 	assert(!l.head && !l.tail && !l.index.root);
 }
@@ -118,6 +129,10 @@ int main(void)
 		}
 		i++;
 	} while ((node = ilist_next(&e)));
+
+	assert(e.tail->num == 1 && !e.tail->next);
+	assert(ilist_append(&e, 5, 1, 0) == 0);
+	assert(e.tail == e.cur && e.tail->num == 5 && !e.tail->next);
 	
 	ilist_clear(&e);
 

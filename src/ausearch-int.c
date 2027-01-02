@@ -166,43 +166,54 @@ int ilist_add_if_uniq(ilist *l, int num, int aux)
 	return 1;
 }
 
-// If lprev would be NULL, use l->head
-static void swap_nodes(int_node *lprev, int_node *left, int_node *right)
+/* Sort the count nodes starting at head by descending hits. Return the
+ * new head, preserving the numeric order of nodes with equal counts.
+ */
+static int_node *merge_sort_hits(int_node *head, unsigned int count)
 {
-	int_node *t = right->next;
-	if (lprev)
-		lprev->next = right;
-	right->next = left;
-	left->next = t;
+	int_node *left, *right, *mid = head;
+	int_node **link = &head;
+	unsigned int i;
+
+	if (count < 2)
+		return head;
+
+	for (i = 1; i < count / 2; i++)
+		mid = mid->next;
+	right = mid->next;
+	mid->next = NULL;
+	left = merge_sort_hits(head, count / 2);
+	right = merge_sort_hits(right, count - count / 2);
+
+	while (left && right) {
+		if (left->hits >= right->hits) {
+			*link = left;
+			left = left->next;
+		} else {
+			*link = right;
+			right = right->next;
+		}
+		link = &(*link)->next;
+	}
+	*link = left ? left : right;
+	return head;
 }
 
 // This will sort the list from most hits to least
 void ilist_sort_by_hits(ilist *l)
 {
-	register int_node* cur, *prev;
+	int_node *cur;
 
-	if (l->cnt <= 1)
-		return;
-
-	prev = cur = l->head;
-	while (cur && cur->next) {
-		/* If the next node is bigger */
+	// Reports where every PID occurred once are already in output order.
+	for (cur = l->head; cur && cur->next; cur = cur->next) {
 		if (cur->hits < cur->next->hits) {
-			if (cur == l->head) {
-				// Update the actual list head
-				l->head = cur->next;
-				prev = NULL;
-			}
-			swap_nodes(prev, cur, cur->next);
-
-			// start over
-			prev = cur = l->head;
-			continue;
+			l->head = merge_sort_hits(l->head, l->cnt);
+			l->tail = l->head;
+			while (l->tail->next)
+				l->tail = l->tail->next;
+			break;
 		}
-		prev = cur;
-		cur = cur->next;
 	}
-	l->tail = cur;
 	// End with cur pointing at first record
 	l->cur = l->head;
 }
