@@ -53,7 +53,9 @@ slist_test_LDADD = ${top_builddir}/src/ausearch-string.o \
 format_event_test_CFLAGS = ${AM_CFLAGS} -D_REENTRANT -fno-strict-aliasing \
 	-I${top_srcdir}/common -I${top_srcdir}/auparse \
 	-I${top_srcdir}/audisp -I${top_srcdir}/src/libev
-format_event_test_SOURCES = format_event_test.c \
+format_event_test_LDFLAGS = ${AM_LDFLAGS} -Wl,--wrap=writev \
+	-Wl,--wrap=fstatfs -Wl,--wrap=fsync
+format_event_test_SOURCES = format_event_test.c auditd_ready_test.c \
 	${top_srcdir}/src/auditd-children.c \
 	${top_srcdir}/src/auditd-event.c \
 	${top_srcdir}/src/auditd-log.c \
@@ -111,7 +113,7 @@ if ENABLE_LISTENER
 format_event_test_SOURCES += \
         ${top_srcdir}/src/auditd-listen.c
 format_event_test_CFLAGS += -DAUDITD_LISTEN_TEST
-format_event_test_LDFLAGS = ${AM_LDFLAGS} -Wl,--wrap=bind \
+format_event_test_LDFLAGS += -Wl,--wrap=bind \
 	-Wl,--wrap=socket -Wl,--wrap=listen \
 	-Wl,--wrap=getaddrinfo -Wl,--wrap=freeaddrinfo
 if ENABLE_TLS

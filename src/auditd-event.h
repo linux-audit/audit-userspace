@@ -44,6 +44,7 @@ int dispatch_network_events(void);
 void write_logging_state(FILE *f);
 void shutdown_events(void);
 int init_event(struct daemon_conf *config);
+void start_space_checks(void);
 void resume_logging(void);
 void cleanup_event(struct auditd_event *e);
 void format_event(struct auditd_event *e);

@@ -87,6 +87,12 @@ static int logging_suspended = 0;
 static unsigned int known_logs = 0;
 static char *format_buf = NULL;
 static off_t log_size = 0;
+/* Bound the interval for both short records and large payloads. */
+#define SPACE_RECORDS 8
+#define SPACE_BYTES 4096
+static int space_checks_enabled;
+static unsigned int space_records;
+static size_t space_bytes;
 static pthread_t flush_thread;
 static pthread_mutex_t flush_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t do_flush = PTHREAD_COND_INITIALIZER;
@@ -152,6 +158,8 @@ static void set_log_fd(int fd)
 {
 	pthread_mutex_lock(&flush_lock);
 	log_fd = fd;
+	space_records = 0;
+	space_bytes = 0;
 	pthread_mutex_unlock(&flush_lock);
 }
 
@@ -205,6 +213,7 @@ int init_event(struct daemon_conf *conf)
 {
 	/* Store the netlink descriptor and config info away */
 	config = conf;
+	space_checks_enabled = 0;
 
 	/* Now open the log */
 	if (config->daemonize == D_BACKGROUND) {
@@ -234,15 +243,6 @@ int init_event(struct daemon_conf *conf)
 	if (config->daemonize == D_BACKGROUND) {
 		check_log_file_size();
 		check_excess_logs();
-		/* At this stage, auditd is not fully initialized and operational.
-		 This means we can't notify the parent process that initialization
-		 is complete. However, if space_left_action is set to SINGLE, we must
-		 avoid switching to that runlevel. Before entering the SINGLE
-		 runlevel requires auditd to finish initialization. But auditd will not
-		 start properly or signal the init system that it has started, as it is
-		 blocked by the attempt to switch to single-user mode, resulting in a
-		 deadlock. */
-		// check_space_left();
 	}
 	format_buf = (char *)malloc(FORMAT_BUF_LEN);
 	if (format_buf == NULL) {
@@ -769,6 +769,8 @@ void resume_logging(void)
 {
 	audit_msg(LOG_NOTICE, "Audit daemon is attempting to resume logging.");
 	logging_suspended = 0;
+	space_records = 0;
+	space_bytes = 0;
 	fs_space_left = 1;
 
 	// User space action scripts cause fd to close
@@ -790,6 +792,18 @@ void resume_logging(void)
 	fs_admin_space_warning = 0;
 }
 
+/*
+ * Return true when the proposed records (including newlines) consume
+ * either remaining budget. Check after the first write to a new log
+ * and after every write under low-space conditions. Byte residues can
+ * otherwise leave a stream of equal-length records unchecked.
+ */
+static int space_check_due(unsigned int records, size_t bytes)
+{
+	return records >= space_records || bytes >= space_bytes ||
+		fs_space_warning || fs_admin_space_warning || !fs_space_left;
+}
+
 /* Apply the existing per-record accounting and error actions. */
 static void finish_write(const struct auditd_event *e, int rc, size_t written)
 {
@@ -801,6 +815,7 @@ static void finish_write(const struct auditd_event *e, int rc, size_t written)
 
 	/* error? Handle it */
 	if (rc < 0) {
+		space_records = 0;
 		if (errno == ENOSPC) {
 			ack_type = AUDIT_RMW_TYPE_DISKFULL;
 			msg = "disk full";
@@ -825,9 +840,12 @@ static void finish_write(const struct auditd_event *e, int rc, size_t written)
 			// that the system recovers from. The real error
 			// occurs on write.
 			check_log_file_size();
-			// Keep loose tabs on the free space
-			if ((log_size % 8) < 3)
+			if (space_check_due(1, written))
 				check_space_left();
+			else {
+				space_records--;
+				space_bytes -= written;
+			}
 		}
 
 		if (fs_space_warning)
@@ -868,7 +886,7 @@ static int write_ready(struct auditd_event **events, int n)
 		records[nr++] = (struct iovec){ (void *)msg, len };
 		end += len + 1;
 		if (end / MEGABYTE >= config->max_log_size ||
-		    end % 8 < 3 ||
+		    space_check_due(nr, end - log_size) ||
 		    ((config->flush == FT_INCREMENTAL ||
 		      config->flush == FT_INCREMENTAL_ASYNC) &&
 		     (count + nr) % config->freq == 0))
@@ -967,16 +985,32 @@ static void check_log_file_size(void)
 	}
 }
 
+/*
+ * Start monitoring after the parent has been told we are ready.
+ * DAEMON_START can write before that point. A SINGLE action then
+ * would wait for initialization while the parent waits for auditd.
+ */
+void start_space_checks(void)
+{
+	space_checks_enabled = 1;
+	if (config->daemonize == D_BACKGROUND && config->write_logs)
+		check_space_left();
+}
+
 static void check_space_left(void)
 {
 	int rc;
 	struct statfs buf;
 
-	if (log_fd < 0)
+	if (!space_checks_enabled || log_fd < 0)
 		return;
 
+	/* A failed query must be retried at the next successful write. */
+	space_records = 0;
         rc = fstatfs(log_fd, &buf);
         if (rc == 0) {
+		space_records = SPACE_RECORDS;
+		space_bytes = SPACE_BYTES;
 		if (buf.f_bavail < 5) {
 			/* we won't consume the last 5 blocks */
 			fs_space_left = 0;

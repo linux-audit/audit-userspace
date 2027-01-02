@@ -1135,6 +1135,7 @@ int main(int argc, char *argv[])
 	} else {
 		/* Now tell parent that everything went OK */
 		tell_parent(SUCCESS);
+		start_space_checks();
 		audit_msg(LOG_INFO,
 	    "Init complete, auditd %s listening for events (startup state %s)",
 			VERSION,

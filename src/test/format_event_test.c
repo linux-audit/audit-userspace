@@ -1105,6 +1105,8 @@ static void test_enriched_records(struct daemon_conf *conf)
 	conf->node_name_format = N_NONE;
 }
 
+extern void test_ready_writes(struct daemon_conf *conf);
+
 int main(int argc, char *argv[])
 {
 	unsigned len_raw, len_enriched;
@@ -1180,6 +1182,7 @@ int main(int argc, char *argv[])
 	}
 	cleanup_event(e);
 	test_enriched_records(&conf);
+	test_ready_writes(&conf);
 #ifdef AUDITD_LISTEN_TEST
 	test_partial_v2_frame();
 	test_client_would_block();
