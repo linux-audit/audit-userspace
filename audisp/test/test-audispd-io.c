@@ -35,6 +35,7 @@ static int fork_should_fail;
 static pid_t child_pid;
 static int child_state;
 static int last_signal;
+static unsigned int grace_us;
 static unsigned int dropped;
 static void (*write_hook)(void);
 static int force_queue_failure;
@@ -48,6 +49,7 @@ enum {
 	CHILD_RUNNING,
 	CHILD_MISSING,
 	CHILD_EXITS_ON_SIGNAL,
+	CHILD_EXITS_ON_EOF,
 };
 
 /* Model exact-PID child state checks made by the dispatcher. */
@@ -60,6 +62,8 @@ static pid_t test_waitpid(pid_t pid, int *status, int options)
 		errno = ECHILD;
 		return -1;
 	}
+	if (child_state == CHILD_EXITS_ON_EOF && grace_us >= 2000)
+		return pid;
 	if (child_state == CHILD_EXITS_ON_SIGNAL && last_signal)
 		return pid;
 	return 0;
@@ -76,7 +80,8 @@ static int test_kill(pid_t pid, int sig)
 /* Avoid real grace-period delays in child lifecycle tests. */
 static int test_usleep(useconds_t usec)
 {
-	assert(usec == 50000);
+	assert(usec == 1000);
+	grace_us += usec;
 	return 0;
 }
 
@@ -277,6 +282,7 @@ static void reset_child_mocks(void)
 {
 	child_pid = -1;
 	child_state = CHILD_RUNNING;
+	grace_us = 0;
 	last_signal = 0;
 	plugin_conf.head = NULL;
 	plugin_conf.cur = NULL;
@@ -390,7 +396,15 @@ static void test_plugin_stop_is_serialized(void)
 	child_state = CHILD_EXITS_ON_SIGNAL;
 	assert(stop_plugin(&plugin) == 0);
 	assert(plugin.pid == 0);
-	assert(last_signal == SIGTERM);
+	assert(grace_us == 50000 && last_signal == SIGTERM);
+
+	/* An EOF exit should release the queue without the remaining delay. */
+	reset_child_mocks();
+	plugin.pid = child_pid = 304;
+	child_state = CHILD_EXITS_ON_EOF;
+	assert(stop_plugin(&plugin) == 0);
+	assert(plugin.pid == 0);
+	assert(grace_us == 2000 && last_signal == 0);
 }
 
 /* Verify a complete retry makes the restarted plugin active again. */

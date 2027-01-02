@@ -299,15 +299,22 @@ static int stop_plugin(plugin_conf_t *conf)
 	if (pid <= 0)
 		return 0;
 
-	/* Let EOF terminate a cooperative plugin before signalling it. */
-	usleep(50000);
-	state = reap_plugin_child(pid);
-	if (state > 0) {
-		conf->pid = 0;
-		return 0;
+	/*
+	 * The dispatcher cannot drain its queue until the old generation
+	 * exits. Check for a cooperative exit every millisecond, preserving
+	 * the 50 ms EOF grace period before sending SIGTERM.
+	 */
+	for (unsigned int i = 0; i < 50; i++) {
+		while (usleep(1000) < 0 && errno == EINTR)
+			;
+		state = reap_plugin_child(pid);
+		if (state > 0) {
+			conf->pid = 0;
+			return 0;
+		}
+		if (state < 0)
+			return 1;
 	}
-	if (state < 0)
-		return 1;
 
 	if (kill(pid, SIGTERM) != 0 && errno != ESRCH)
 		return 1;
