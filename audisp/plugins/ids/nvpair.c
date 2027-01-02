@@ -30,6 +30,7 @@
 void nvpair_list_create(nvlist *l)
 {
 	l->head = NULL;
+	l->tail = NULL;
 	l->cur = NULL;
 	l->prev = NULL;
 	l->cnt = 0;
@@ -49,7 +50,6 @@ void nvpair_list_create(nvlist *l)
 int nvpair_list_append(nvlist *l, nvnode *node)
 {
 	nvnode *newnode = malloc(sizeof(nvnode));
-	nvnode *tail;
 
 	if (newnode == NULL)
 		return 1;
@@ -59,20 +59,14 @@ int nvpair_list_append(nvlist *l, nvnode *node)
 	newnode->expiration = node->expiration;
 	newnode->next = NULL;
 
-	// if we are at top, fix this up
-	if (l->head == NULL) {
+	// Timer searches can leave cur anywhere, including NULL.
+	if (l->tail)
+		l->tail->next = newnode;
+	else
 		l->head = newnode;
-		l->prev = NULL;
-	} else { // Add pointer to newnode and make sure we are at the end
-		// cur is search state, so locate the tail from the list head.
-		tail = l->head;
-		while (tail->next)
-			tail = tail->next;
-		tail->next = newnode;
-		l->prev = tail;
-	}
 
-	// make newnode current
+	l->prev = l->tail;
+	l->tail = newnode;
 	l->cur = newnode;
 	l->cnt++;
 
@@ -110,6 +104,9 @@ void nvpair_list_delete_cur(nvlist *l)
 	} else if (l->prev)
 		l->prev->next = l->cur->next;
 
+	if (l->cur == l->tail)
+		l->tail = l->prev;
+
 	free(l->cur->arg);
 	free(l->cur);
 	l->cur = NULL;
@@ -130,6 +127,7 @@ void nvpair_list_clear(nvlist* l)
 		current=nextnode;
 	}
 	l->head = NULL;
+	l->tail = NULL;
 	l->prev = NULL;
 	l->cur = NULL;
 	l->cnt = 0;

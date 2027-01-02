@@ -57,8 +57,23 @@ int main(void)
 	assert(nvpair_list_get_cur(&list) == list.head->next);
 	assert(list.prev == list.head);
 
+	// Removing the tail must leave the preceding job ready for append.
+	nvpair_list_delete_cur(&list);
+	assert(list.tail == list.head);
+	append_job(&list, "replacement", now);
+	assert(list.head->next == list.tail);
+	assert(nvpair_list_find_job(&list, now) == 1);
+	assert(list.cur == list.tail);
+	nvpair_list_delete_cur(&list);
+	assert(nvpair_list_find_job(&list, now + 10) == 1);
+	nvpair_list_delete_cur(&list);
+	assert(list.head == NULL && list.tail == NULL);
+	append_job(&list, "only", now);
+	assert(list.head == list.tail && list.prev == NULL);
+
 	nvpair_list_clear(&list);
 	assert(list.head == NULL);
+	assert(list.tail == NULL);
 	assert(list.cur == NULL);
 	assert(list.prev == NULL);
 	assert(list.cnt == 0);

@@ -42,6 +42,7 @@ typedef struct _nvnode{
  * event goes here. */
 typedef struct {
   nvnode *head;		// List head
+  nvnode *tail;		// Last job, independent of the search cursor
   nvnode *cur;		// Pointer to current node
   nvnode *prev;		// Pointer to previous node
   unsigned int cnt;	// How many items in this list
