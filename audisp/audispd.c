@@ -78,7 +78,7 @@ static int safe_exec(plugin_conf_t *conf);
 static void *outbound_thread_main(void *arg);
 static void reap_plugin_children(void);
 static int stop_plugin(plugin_conf_t *conf);
-static int stop_plugins(void);
+static int stop_plugins(conf_llist *next);
 static void free_plugin_list(conf_llist *list);
 static int write_all(int fd, const void *buf, size_t len)
 	__attr_access ((__read_only__, 2, 3));
@@ -228,9 +228,9 @@ void libdisp_child_changed(void)
  * must never run at once. Keep the old PID in its original plugin_conf until
  * exact-PID waitpid() confirms that it is gone; only then may reconfiguration
  * or automatic restart start its replacement.
- * Reconfiguration is therefore a generation barrier: queued events remain
- * in the dispatcher while every child from the old list stops, then the old
- * list is freed and the complete new list is started.
+ * Reload preserves unchanged children and their sockets. Removed and
+ * changed children must be reaped before any replacements start. The
+ * worker does not deliver queued records while updating the list.
  *
  * Besides preserving event order, leaving an exited child waitable prevents
  * its PID from being reused before the dispatcher clears plugin_conf->pid.
@@ -454,7 +454,8 @@ static int start_plugins(conf_llist *plugin)
 
 	do {
 		if (conf->p && conf->p->active == A_YES) {
-			if (start_one_plugin(conf))
+			/* Reload may have kept the live child and its pipe. */
+			if (conf->p->pid > 0 || start_one_plugin(conf))
 				active++;
 		}
 	} while ((conf = plist_next(plugin)));
@@ -527,8 +528,8 @@ static int reconfigure(void)
 	}
 	reset_suspended();
 
-	/* The old generation must be gone before the new list is installed. */
-	if (stop_plugins()) {
+	/* Only surviving children may pass their sockets to the new list. */
+	if (stop_plugins(&tmp_plugin)) {
 		audit_msg(LOG_ERR,
 			  "Cannot stop old plugin generation, disabling plugins");
 		free_plugin_list(&tmp_plugin);
@@ -597,7 +598,7 @@ int libdisp_init(const struct daemon_conf *c)
 	return 0;
 
 fail_plugins:
-	if (stop_plugins())
+	if (stop_plugins(NULL))
 		audit_msg(LOG_ERR, "Cannot stop plugins after startup failure");
 	free_plugin_list(&plugin_conf);
 	free_disp_config(&daemon_config);
@@ -638,7 +639,7 @@ static void *outbound_thread_main(void *arg)
 	}
 
 	/* Stop and reap plugins before releasing their configurations. */
-	stop_plugins();
+	stop_plugins(NULL);
 	free_plugin_list(&plugin_conf);
 
 	/* Cleanup the queue */
@@ -723,24 +724,83 @@ static int safe_exec(plugin_conf_t *conf)
 }
 
 /*
- * Stop every plugin child serially before dispatcher-owned state is freed.
- * Returns 0 on success and 1 if a child could not be stopped.
+ * Return true if the live child can keep using its existing stream.
+ * The caller matches by config filename. The plugin's own configuration
+ * is independent and may still need reloading via SIGHUP.
  */
-static int stop_plugins(void)
+static int same_plugin(const plugin_conf_t *old, const plugin_conf_t *next)
+{
+	if (old->active != A_YES || next->active != A_YES ||
+	    old->pid <= 0 || old->plug_pipe[1] < 0 ||
+	    old->type != S_ALWAYS || next->type != S_ALWAYS ||
+	    old->format != next->format || old->nargs != next->nargs ||
+	    old->device != next->device || old->inode != next->inode ||
+	    old->mtime.tv_sec != next->mtime.tv_sec ||
+	    old->mtime.tv_nsec != next->mtime.tv_nsec ||
+	    strcmp(old->path, next->path))
+		return 0;
+
+	for (int i = 0; i < old->nargs; i++)
+		if (strcmp(old->args[i], next->args[i]))
+			return 0;
+	return 1;
+}
+
+/*
+ * Stop removed and changed children, or all children if next is NULL.
+ * Return 1 on failure, leaving the old list responsible for all PIDs.
+ * On success return 0 and transfer retained children to the new list.
+ */
+static int stop_plugins(conf_llist *next)
 {
 	lnode *conf;
 	int rc = 0;
 
-	audit_msg(LOG_INFO, "Terminating plugins");
+	if (!next)
+		audit_msg(LOG_INFO, "Terminating plugins");
 	for (conf = plugin_conf.head; conf; conf = conf->next) {
-		if (conf->p && conf->p->type == S_ALWAYS &&
-		    stop_plugin(conf->p)) {
-			audit_msg(LOG_ERR, "Cannot stop child for %s",
-				  conf->p->path);
+		plugin_conf_t *old = conf->p;
+		lnode *match;
+
+		if (!old || old->type != S_ALWAYS)
+			continue;
+		match = next ? plist_find_name(next, old->name) : NULL;
+		if (match && same_plugin(old, match->p)) {
+			if (kill(old->pid, SIGHUP) == 0)
+				continue;
+			if (errno != ESRCH) {
+				audit_msg(LOG_ERR, "Cannot reload %s (%s)",
+					  old->path, strerror(errno));
+				continue;
+			}
+		}
+		if (stop_plugin(old)) {
+			audit_msg(LOG_ERR, "Cannot stop child for %s", old->path);
 			rc = 1;
 		}
 	}
-	return rc;
+	if (rc || !next)
+		return rc;
+
+	/*
+	 * Wait until all stops succeed before changing ownership. Swapping
+	 * whole configs keeps the restart count and both pipe ends with
+	 * their PID. Freeing the old list only frees the unused new config.
+	 */
+	for (conf = next->head; conf; conf = conf->next) {
+		plugin_conf_t *fresh = conf->p;
+		lnode *old;
+
+		if (!fresh)
+			continue;
+		old = plist_find_name(&plugin_conf, fresh->name);
+		/* Only retained children still have a PID after stop_plugin. */
+		if (!old || old->p->type != S_ALWAYS || old->p->pid <= 0)
+			continue;
+		conf->p = old->p;
+		old->p = fresh;
+	}
+	return 0;
 }
 
 static int write_all(int fd, const void *buf, size_t len)

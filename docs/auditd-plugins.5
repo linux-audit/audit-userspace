@@ -2,7 +2,14 @@
 .SH NAME
 auditd-plugins \- realtime event receivers
 .SH DESCRIPTION
-\fBauditd\fP can multiplex audit events in realtime. It takes audit events and distributes them to child programs that want to analyze events in realtime. When the audit daemon receives a SIGTERM or SIGHUP, it passes that signal to its child processes so that can reload the configuration or terminate.
+\fBauditd\fP can multiplex audit events in realtime. It takes audit events and distributes them to child programs that want to analyze events in realtime.
+On a successful reload, each running plugin whose configuration name,
+executable, arguments, type and format are unchanged keeps its process and
+input stream. It receives
+.B SIGHUP
+to reload its own settings. Changing one plugin does not require restarting
+other unchanged plugins. Removed or disabled plugins are stopped. Changed
+plugins are stopped before their replacements start.
 
 The child programs install a configuration file in a plugins directory which defaults to \fI/etc/audit/plugins.d\fP. This can be controlled by a auditd.conf config option
 .B plugin_dir

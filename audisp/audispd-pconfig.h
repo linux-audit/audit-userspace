@@ -25,6 +25,7 @@
 #define AUDISPD_PCONFIG_H
 
 #include <sys/types.h>
+#include <time.h>
 #include "libaudit.h"
 #include "gcc-attributes.h"
 
@@ -42,7 +43,9 @@ typedef struct plugin_conf
 	format_t format;	/* Event format */
 	int plug_pipe[2];	/* Communication pipe for events */
 	pid_t pid;		/* Used to signal children */
-	ino_t inode;		/* Use to see if new binary was installed */
+	dev_t device;		/* Executable identity at configuration load */
+	ino_t inode;
+	struct timespec mtime;	/* Also catch in-place script edits */
 	int checked;		/* Used for internal housekeeping on HUP */
 	char *name;		/* Used to distinguish plugins for HUP */
 	unsigned restart_cnt;	/* Number of times its crashed */

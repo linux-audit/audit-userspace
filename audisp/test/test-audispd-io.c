@@ -35,6 +35,7 @@ static int fork_should_fail;
 static pid_t child_pid;
 static int child_state;
 static int last_signal;
+static pid_t hup_pid;
 static unsigned int grace_us;
 static unsigned int dropped;
 static void (*write_hook)(void);
@@ -72,6 +73,11 @@ static pid_t test_waitpid(pid_t pid, int *status, int options)
 /* Record signals without affecting a real process. */
 static int test_kill(pid_t pid, int sig)
 {
+	if (sig == SIGHUP) {
+		assert(!hup_pid);
+		hup_pid = pid;
+		return 0;
+	}
 	assert(pid == child_pid);
 	last_signal = sig;
 	return 0;
@@ -284,6 +290,7 @@ static void reset_child_mocks(void)
 	child_state = CHILD_RUNNING;
 	grace_us = 0;
 	last_signal = 0;
+	hup_pid = 0;
 	plugin_conf.head = NULL;
 	plugin_conf.cur = NULL;
 	plugin_conf.cnt = 0;
@@ -464,6 +471,77 @@ static void use_plugins(lnode *head, unsigned int cnt)
 	reset_output();
 	plugin_conf.head = head;
 	plugin_conf.cnt = cnt;
+}
+
+/* Verify that only an unchanged, live child keeps its input on reload. */
+static void test_plugin_reload(void)
+{
+	char *args[] = { "two", "one" };
+	char *changed[] = { "two", "new" };
+	plugin_conf_t live = running_plugin;
+	plugin_conf_t fresh, other;
+	plugin_conf_t removed = {
+		.name = "other.conf",
+		.pid = 708,
+		.type = S_ALWAYS,
+		.plug_pipe = { -1, -1 },
+	};
+	lnode sibling = { .p = &removed };
+	lnode before = { .p = &live, .next = &sibling };
+	lnode after = { .p = &fresh };
+	conf_llist next = { .head = &after, .cnt = 1 };
+
+	use_plugins(&before, 2);
+	child_pid = removed.pid;
+	child_state = CHILD_EXITS_ON_EOF;
+	live.name = "test.conf";
+	live.pid = 707;
+	live.restart_cnt = 3;
+	live.nargs = 2;
+	live.args = args;
+	fresh = live;
+	fresh.pid = 0;
+	fresh.plug_pipe[1] = -1;
+	fresh.restart_cnt = 0;
+	assert(same_plugin(&live, &fresh));
+	other = fresh;
+	other.args = changed;
+	assert(!same_plugin(&live, &other));
+	other = fresh;
+	other.nargs--;
+	assert(!same_plugin(&live, &other));
+	other = fresh;
+	other.path = "/bin/false";
+	assert(!same_plugin(&live, &other));
+	other = fresh;
+	other.format = F_BINARY;
+	assert(!same_plugin(&live, &other));
+	other = fresh;
+	other.type = S_BUILTIN;
+	assert(!same_plugin(&live, &other));
+	other = fresh;
+	other.inode++;
+	assert(!same_plugin(&live, &other));
+	other = fresh;
+	other.device++;
+	assert(!same_plugin(&live, &other));
+	other = fresh;
+	other.mtime.tv_nsec++;
+	assert(!same_plugin(&live, &other));
+	other = fresh;
+	other.active = A_NO;
+	assert(!same_plugin(&live, &other));
+	assert(!same_plugin(&fresh, &live));
+
+	assert(stop_plugins(&next) == 0);
+	assert(removed.pid == 0 && grace_us == 2000);
+	assert(hup_pid == 707 && last_signal == 0);
+	assert(after.p == &live && before.p == &fresh);
+	assert(start_plugins(&next) == 1);
+	assert(after.p->pid == 707 && after.p->plug_pipe[1] == 42);
+	assert(after.p->restart_cnt == 3);
+	assert(before.p->pid == 0 && before.p->plug_pipe[1] == -1);
+	reset_child_mocks();
 }
 
 /* Verify each record a failed plugin misses is counted once. */
@@ -688,6 +766,7 @@ int main(void)
 	test_plugin_stop_is_serialized();
 	test_restart_retry_activates_plugin();
 	test_restart_retry_failure_stops_plugin();
+	test_plugin_reload();
 	test_inactive_plugin_drops_counted();
 	test_dead_plugin_drop_counted();
 	test_restarted_plugin_not_counted();

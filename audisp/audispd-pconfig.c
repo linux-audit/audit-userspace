@@ -140,7 +140,9 @@ void clear_pconfig(plugin_conf_t *config)
 	config->plug_pipe[0] = -1;
 	config->plug_pipe[1] = -1;
 	config->pid = 0;
+	config->device = 0;
 	config->inode = 0;
+	config->mtime = (struct timespec){ 0 };
 	config->checked = 0;
 	config->name = NULL;
 	config->restart_cnt = 0;
@@ -591,8 +593,10 @@ static int sanity_check(plugin_conf_t *config, const char *file)
 				 config->path);
 			return 1;
 		}
-		// Passes, record inode
+		/* Compare the executable on reload, not the config mtime. */
+		config->device = buf.st_dev;
 		config->inode = buf.st_ino;
+		config->mtime = buf.st_mtim;
 	}
 out:
 	return 0;
