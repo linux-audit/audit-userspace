@@ -12,6 +12,7 @@
 #define AUDITD_LOG_H
 
 #include <sys/types.h>
+#include <sys/uio.h>
 
 struct auditd_log_path {
 	int dir_fd;
@@ -25,6 +26,8 @@ struct auditd_log_policy {
 };
 
 int auditd_log_write(int fd, const char *message, size_t *written);
+int auditd_log_writev(int fd, const struct iovec *records, int nr,
+		size_t *written);
 int auditd_log_path_open(struct auditd_log_path *path, const char *file,
 		const struct auditd_log_policy *policy);
 int auditd_log_path_openat(struct auditd_log_path *path, int root_fd,

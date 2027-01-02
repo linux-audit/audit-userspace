@@ -21,6 +21,7 @@
 #include <sys/uio.h>
 #include <unistd.h>
 #include "auditd-log.h"
+#include "private.h"
 
 static const int *writev_results;
 static size_t writev_results_left;
@@ -40,8 +41,17 @@ ssize_t __wrap_writev(int fd, const struct iovec *iov, int count)
 		errno = -result;
 		return -1;
 	}
-	assert((size_t)result <= iov[0].iov_len);
-	return write(fd, iov[0].iov_base, result);
+	/* A short write may stop in any vector, including a newline. */
+	int left = result;
+	for (int i = 0; left && i < count; i++) {
+		size_t n = iov[i].iov_len < (size_t)left ?
+				iov[i].iov_len : (size_t)left;
+
+		assert(write(fd, iov[i].iov_base, n) == (ssize_t)n);
+		left -= n;
+	}
+	assert(!left);
+	return result;
 }
 
 /* Check the byte count, the emitted bytes, and the final write status. */
@@ -66,6 +76,78 @@ static void test_log_write(const int *results, size_t count, int error,
 	assert(close(fds[1]) == 0);
 	assert(read(fds[0], buf, sizeof(buf)) == (ssize_t)written);
 	assert(memcmp(buf, expected, written) == 0);
+	assert(close(fds[0]) == 0);
+}
+
+/*
+ * Exercise every split, including an empty middle record if it fits.
+ * Verify the accepted prefix when the next write fails.
+ */
+static void test_group_write(void)
+{
+	static const char text[] = "abc\n"
+#if AUDIT_MAX_REPLIES >= 3
+			"\n"
+#endif
+			"defg\n";
+	char buf[sizeof(text)];
+	int fds[2];
+
+	for (int split = 1; split < (int)sizeof(text) - 1; split++) {
+		for (int fail = 0; fail < 2; fail++) {
+			struct iovec parts[] = {
+				{ "abc", 3 },
+#if AUDIT_MAX_REPLIES >= 3
+				{ "", 0 },
+#endif
+				{ "defg", 4 }
+			};
+			int script[] = { split, fail ? -ENOSPC : -EINTR };
+			size_t written;
+			int rc;
+
+			assert(pipe(fds) == 0);
+			writev_results = script;
+			writev_results_left = 2;
+			rc = auditd_log_writev(fds[1], parts,
+				sizeof(parts) / sizeof(*parts), &written);
+			if (fail)
+				assert(rc == -1 && errno == ENOSPC);
+			else
+				assert(rc == 0);
+			assert(!writev_results_left);
+			assert(written == (fail ? (size_t)split :
+					   sizeof(text) - 1));
+			assert(close(fds[1]) == 0);
+			assert(read(fds[0], buf, sizeof(buf)) ==
+					(ssize_t)written);
+			assert(!memcmp(buf, text, written));
+			assert(close(fds[0]) == 0);
+		}
+	}
+}
+
+/* Verify the upper bound and reject a larger group before writing. */
+static void test_group_limit(void)
+{
+	struct iovec records[AUDIT_MAX_REPLIES];
+	int fds[2];
+	size_t bytes;
+	char buf[2 * AUDIT_MAX_REPLIES];
+
+	for (int i = 0; i < AUDIT_MAX_REPLIES; i++)
+		records[i] = (struct iovec){ "x", 1 };
+	assert(pipe(fds) == 0);
+	assert(auditd_log_writev(fds[1], records, AUDIT_MAX_REPLIES + 1,
+				 &bytes) == -1);
+	assert(bytes == 0 && errno == EINVAL);
+	assert(auditd_log_writev(fds[1], records, AUDIT_MAX_REPLIES,
+				 &bytes) == 0);
+	assert(bytes == sizeof(buf));
+	assert(close(fds[1]) == 0);
+	assert(read(fds[0], buf, sizeof(buf)) == (ssize_t)bytes);
+	for (size_t i = 0; i < bytes; i += 2)
+		assert(buf[i] == 'x' && buf[i + 1] == '\n');
 	assert(close(fds[0]) == 0);
 }
 
@@ -387,6 +469,9 @@ int main(void)
 	char root[] = "auditd-log-test-XXXXXX";
 	int root_fd, root_group_preserved;
 
+	if (AUDIT_MAX_REPLIES >= 2)
+		test_group_write();
+	test_group_limit();
 	test_log_write(interrupted, 5, 0, "record\n");
 	test_log_write(disk_full, 2, ENOSPC, "rec");
 	test_log_write(no_progress, 1, EIO, "");

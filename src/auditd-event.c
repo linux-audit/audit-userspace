@@ -697,8 +697,29 @@ struct auditd_event *create_event(const char *msg, ack_func_type ack_func,
 	return e;
 }
 
+static unsigned int count;
+
+/* Count log attempts for both single and grouped writes. */
+static void sync_if_due(void)
+{
+	/* A disk action may have closed the log descriptor. */
+	if ((config->flush == FT_INCREMENTAL ||
+	     config->flush == FT_INCREMENTAL_ASYNC) &&
+	    ++count % config->freq == 0 &&
+	    config->daemonize == D_BACKGROUND && log_fd >= 0) {
+		if (config->flush == FT_INCREMENTAL) {
+			if (sync_log_fd(log_fd) < 0)
+				do_disk_error_action("fsync", errno);
+		} else if (flush_started) {
+			pthread_mutex_lock(&flush_lock);
+			flush = 1;
+			pthread_cond_signal(&do_flush);
+			pthread_mutex_unlock(&flush_lock);
+		}
+	}
+}
+
 /* This function takes the event and handles it. */
-static unsigned int count = 0L;
 void handle_event(struct auditd_event *e)
 {
 	if (e->reply.type == AUDIT_DAEMON_RECONFIG && e->ack_func == NULL) {
@@ -715,21 +736,7 @@ void handle_event(struct auditd_event *e)
 					config->daemonize == D_FOREGROUND)) {
 		write_to_log(e);
 
-		/* A disk action may have closed the log descriptor. */
-		if ((config->flush == FT_INCREMENTAL ||
-		     config->flush == FT_INCREMENTAL_ASYNC) &&
-		    ++count % config->freq == 0 &&
-		    config->daemonize == D_BACKGROUND && log_fd >= 0) {
-			if (config->flush == FT_INCREMENTAL) {
-				if (sync_log_fd(log_fd) < 0)
-					do_disk_error_action("fsync", errno);
-			} else if (flush_started) {
-				pthread_mutex_lock(&flush_lock);
-				flush = 1;
-				pthread_cond_signal(&do_flush);
-				pthread_mutex_unlock(&flush_lock);
-			}
-		}
+		sync_if_due();
 	} else if (!config->write_logs && config->daemonize == D_BACKGROUND)
 		send_ack(e, AUDIT_RMW_TYPE_ACK, "");
 	else if (logging_suspended)
@@ -774,16 +781,12 @@ void resume_logging(void)
 	fs_admin_space_warning = 0;
 }
 
-/* This function writes the given buf to the current log file */
-static void write_to_log(const struct auditd_event *e)
+/* Apply the existing per-record accounting and error actions. */
+static void finish_write(const struct auditd_event *e, int rc, size_t written)
 {
-	size_t written;
-	int rc;
 	int ack_type = AUDIT_RMW_TYPE_ACK;
 	const char *msg = "";
 
-	/* write it to disk */
-	rc = auditd_log_write(log_fd, e->reply.message, &written);
 	if (config->daemonize == D_BACKGROUND)
 		log_size += written;
 
@@ -822,6 +825,82 @@ static void write_to_log(const struct auditd_event *e)
 			ack_type = AUDIT_RMW_TYPE_DISKLOW;
 		send_ack(e, ack_type, msg);
 		disk_err_warning = 0;
+	}
+}
+
+/* Write one record, including its newline, then account for the result. */
+static void write_to_log(const struct auditd_event *e)
+{
+	size_t written;
+	int rc = auditd_log_write(log_fd, e->reply.message, &written);
+
+	finish_write(e, rc, written);
+}
+
+/*
+ * Return the number of records attempted from a nonempty local group.
+ * Stop at the first record which could trigger a disk action or sync.
+ * No vectors from a subsequent file or policy may enter the same write.
+ */
+static int write_ready(struct auditd_event **events, int n)
+{
+	struct iovec records[AUDIT_MAX_REPLIES];
+	size_t bytes;
+	off_t end = log_size;
+	int nr = 0, rc, err;
+
+	while (nr < n) {
+		const char *msg = events[nr]->reply.message;
+		size_t len;
+
+		if (!msg)
+			msg = "(null)";
+		len = strlen(msg);
+		records[nr++] = (struct iovec){ (void *)msg, len };
+		end += len + 1;
+		if (end / MEGABYTE >= config->max_log_size ||
+		    end % 8 < 3 ||
+		    ((config->flush == FT_INCREMENTAL ||
+		      config->flush == FT_INCREMENTAL_ASYNC) &&
+		     (count + nr) % config->freq == 0))
+			break;
+	}
+	rc = auditd_log_writev(log_fd, records, nr, &bytes);
+	err = errno;
+	for (int i = 0; i < nr; i++) {
+		size_t size = records[i].iov_len + 1;
+
+		/* Prior records succeeded. Only this record failed, and
+		 * later records still need processing under the new state.
+		 */
+		if (rc < 0 && bytes < size) {
+			errno = err;
+			finish_write(events[i], -1, bytes);
+			sync_if_due();
+			return i + 1;
+		}
+		finish_write(events[i], 0, size);
+		sync_if_due();
+		bytes -= size;
+	}
+	return nr;
+}
+
+/* Submit the ready local records in order, respecting changes of state. */
+void log_ready_events(struct auditd_event **events, int n)
+{
+	while (n > 0) {
+		int used;
+
+		if (n == 1 || !config->write_logs || logging_suspended ||
+		    config->daemonize != D_BACKGROUND ||
+		    config->flush == FT_DATA || config->flush == FT_SYNC) {
+			handle_event(*events);
+			used = 1;
+		} else
+			used = write_ready(events, n);
+		events += used;
+		n -= used;
 	}
 }
 

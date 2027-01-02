@@ -18,6 +18,7 @@
 #include <sys/uio.h>
 #include <unistd.h>
 #include "auditd-log.h"
+#include "private.h"
 
 /*
  * auditd_log_write - append a formatted record and its newline
@@ -29,19 +30,38 @@
  */
 int auditd_log_write(int fd, const char *message, size_t *written)
 {
-	struct iovec parts[2];
-	struct iovec *part = parts;
-	int count = 2;
+	struct iovec record;
 
-	*written = 0;
 	/* Keep the placeholder previously emitted by fprintf. */
 	if (message == NULL)
 		message = "(null)";
-	parts[0].iov_base = (void *)message;
-	parts[0].iov_len = strlen(message);
-	parts[1].iov_base = (void *)"\n";
-	parts[1].iov_len = 1;
+	record.iov_base = (void *)message;
+	record.iov_len = strlen(message);
+	return auditd_log_writev(fd, &record, 1, written);
+}
 
+/*
+ * Append nr records and their newlines in arrival order. A short write
+ * advances only the local vectors, leaving the caller's lengths intact.
+ * Return zero or -1 with errno and the number of bytes accepted.
+ */
+int auditd_log_writev(int fd, const struct iovec *records, int nr,
+		size_t *written)
+{
+	struct iovec parts[2 * AUDIT_MAX_REPLIES];
+	struct iovec *part = parts;
+	int count;
+
+	*written = 0;
+	if (nr < 1 || nr > AUDIT_MAX_REPLIES) {
+		errno = EINVAL;
+		return -1;
+	}
+	for (int i = 0; i < nr; i++) {
+		parts[2 * i] = records[i];
+		parts[2 * i + 1] = (struct iovec){ "\n", 1 };
+	}
+	count = nr * 2;
 	while (count) {
 		ssize_t rc;
 

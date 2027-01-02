@@ -584,13 +584,41 @@ static void report_reconfigure_failure(struct auditd_event *e)
 	cleanup_event(e);
 }
 
+/*
+ * Finish the local records received so far before processing control
+ * messages or returning to libev. EOE belongs only to the plugin stream.
+ */
+static void distribute_ready(struct auditd_event **events, int n)
+{
+	struct auditd_event *disk[AUDIT_MAX_REPLIES];
+	int lines = 0;
+
+	if (n < 2 || config.log_format != LF_ENRICHED ||
+	    !config.write_logs || config.daemonize != D_BACKGROUND) {
+		for (int i = 0; i < n; i++)
+			distribute_event(events[i]);
+		return;
+	}
+	for (int i = 0; i < n; i++) {
+		format_event(events[i]);
+		if (events[i]->reply.type != AUDIT_EOE)
+			disk[lines++] = events[i];
+	}
+	log_ready_events(disk, lines);
+	for (int i = 0; i < n; i++) {
+		dispatch_event(&events[i]->reply, AUDISP_PROTOCOL_VER2);
+		cleanup_event(events[i]);
+	}
+}
+
 /* Take one nonblocking set of ready messages, then yield to libev. */
 static void netlink_handler(struct ev_loop *loop, struct ev_io *io,
 			int revents)
 {
 	struct auditd_event *events[AUDIT_MAX_REPLIES];
 	struct audit_reply *replies[AUDIT_MAX_REPLIES];
-	int n, slots = 0;
+	struct auditd_event *ready[AUDIT_MAX_REPLIES];
+	int n, slots = 0, pending = 0;
 	int limit = AUDIT_MAX_REPLIES;
 
 	/* Keep per-write synchronized logging on the single-record path. */
@@ -619,6 +647,8 @@ static void netlink_handler(struct ev_loop *loop, struct ev_io *io,
 		case AUDIT_REPLACE:
 			break;
 		case AUDIT_SIGNAL_INFO:
+			distribute_ready(ready, pending);
+			pending = 0;
 			if (hup_info_requested) {
 				audit_msg(LOG_DEBUG,
 			    "HUP detected, starting config manager");
@@ -654,10 +684,11 @@ static void netlink_handler(struct ev_loop *loop, struct ev_io *io,
 			}
 			break;
 		default:
-			distribute_event(cur_event);
+			ready[pending++] = cur_event;
 			break;
 		}
 	}
+	distribute_ready(ready, pending);
 }
 
 static void pipe_handler(struct ev_loop *loop, struct ev_io *io,
