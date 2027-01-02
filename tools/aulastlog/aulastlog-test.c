@@ -19,9 +19,10 @@ int __real_auparse_get_field_int(const auparse_state_t *au);
 
 static int passwd_returned;
 static struct tm test_tm;
-static struct passwd test_passwd = {
-	.pw_name = "test-user",
-	.pw_uid = 1234,
+static struct passwd test_passwd[] = {
+	{ .pw_name = "test-user", .pw_uid = 1234 },
+	{ .pw_name = "alias", .pw_uid = 1234 },
+	{ .pw_name = "another", .pw_uid = 42 },
 };
 
 /*
@@ -32,11 +33,11 @@ static struct passwd test_passwd = {
  */
 struct passwd *getpwent(void)
 {
-	if (getenv("AULASTLOG_TEST_EMPTY_PASSWD") || passwd_returned)
+	if (getenv("AULASTLOG_TEST_EMPTY_PASSWD") ||
+	    passwd_returned == sizeof(test_passwd) / sizeof(test_passwd[0]))
 		return NULL;
 
-	passwd_returned = 1;
-	return &test_passwd;
+	return &test_passwd[passwd_returned++];
 }
 
 /*

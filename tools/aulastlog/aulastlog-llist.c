@@ -26,9 +26,20 @@
 #include <string.h>
 #include "aulastlog-llist.h"
 
+/* Compare passwd entries a and b by UID, returning -1, 0 or 1. */
+static int compare_uid(void *a, void *b)
+{
+	const lnode *left = a, *right = b;
+
+	return (left->uid > right->uid) - (left->uid < right->uid);
+}
+
 void list_create(llist *l)
 {
+	avl_init(&l->index, compare_uid);
+	l->unindexed = NULL;
 	l->head = NULL;
+	l->tail = NULL;
 	l->cur = NULL;
 	l->cnt = 0;
 }
@@ -63,13 +74,13 @@ int list_append(llist *l, lnode *node)
 	newnode->item = l->cnt;
 	newnode->next = NULL;
 
-	// if we are at top, fix this up
-	if (l->head == NULL)
+	if (l->tail)
+		l->tail->next = newnode;
+	else
 		l->head = newnode;
-	else	// Otherwise add pointer to newnode
-		l->cur->next = newnode;
-
-	// make newnode current
+	if (!l->unindexed)
+		l->unindexed = newnode;
+	l->tail = newnode;
 	l->cur = newnode;
 	l->cnt++;
 
@@ -90,9 +101,7 @@ void list_clear(llist* l)
 		free(current);
 		current=nextnode;
 	}
-	l->head = NULL;
-	l->cur = NULL;
-	l->cnt = 0;
+	list_create(l);
 }
 
 int list_update_login(llist* l, time_t t)
@@ -138,16 +147,21 @@ int list_update_term(llist* l, const char *t)
 
 lnode *list_find_uid(llist *l, uid_t uid)
 {
-        register lnode* node;
-                                                                                
-       	node = l->head;	/* start at the beginning */
-	while (node) {
-		if (node->uid == uid) {
-			l->cur = node;
-			return node;
-		} else
-			node = node->next;
+	lnode key = { .uid = uid };
+	lnode *node = (lnode *)avl_search(&l->index, &key.avl);
+
+	// Index each account at most once, as far as the search needs.
+	// Duplicate UIDs keep their first passwd entry in the index.
+	while (!node && l->unindexed) {
+		lnode *entry = l->unindexed;
+		lnode *first = (lnode *)avl_insert(&l->index, &entry->avl);
+
+		l->unindexed = entry->next;
+		if (first->uid == uid)
+			node = first;
 	}
-	return NULL;
+	if (node)
+		l->cur = node;
+	return node;
 }
 

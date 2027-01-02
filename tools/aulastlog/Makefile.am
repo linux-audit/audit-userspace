@@ -23,7 +23,7 @@
 
 CONFIG_CLEAN_FILES = *.loT *.rej *.orig
 EXTRA_DIST = $(man_MANS) aulastlog_test.sh
-AM_CPPFLAGS = -I${top_srcdir} -I${top_srcdir}/auparse
+AM_CPPFLAGS = -I${top_srcdir} -I${top_srcdir}/auparse -I${top_srcdir}/common
 AM_CFLAGS = -D_GNU_SOURCE ${WFLAGS}
 bin_PROGRAMS = aulastlog
 check_PROGRAMS = aulastlog_test
@@ -32,12 +32,11 @@ noinst_HEADERS = aulastlog-llist.h
 man_MANS = aulastlog.8
 
 aulastlog_SOURCES = aulastlog.c aulastlog-llist.c
-aulastlog_LDADD = ${top_builddir}/auparse/libauparse.la
-aulastlog_DEPENDENCIES = ${top_builddir}/auparse/libauparse.la
+aulastlog_LDADD = ${top_builddir}/auparse/libauparse.la \
+	${top_builddir}/common/libavl.la
 
 aulastlog_test_SOURCES = aulastlog.c aulastlog-llist.c aulastlog-test.c
-aulastlog_test_LDADD = ${top_builddir}/auparse/libauparse.la
-aulastlog_test_DEPENDENCIES = ${top_builddir}/auparse/libauparse.la
+aulastlog_test_LDADD = $(aulastlog_LDADD)
 aulastlog_test_LDFLAGS = \
 	-Wl,--wrap=auparse_get_timestamp \
 	-Wl,--wrap=auparse_find_field \

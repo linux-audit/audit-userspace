@@ -26,11 +26,13 @@
 #define AULASTLIST_HEADER
 
 #include <sys/types.h>
+#include "avl.h"
 
 
 /* This is the node of the linked list. message & item are the only elements
  * at this time. Any data elements that are per item goes here. */
 typedef struct _lnode{
+  avl_t avl;		// Must be first for UID lookups
   time_t sec;		// last time uid logged in
   uid_t uid;            // user ID
   char *name;		// users name
@@ -44,7 +46,10 @@ typedef struct _lnode{
  * event goes here. */
 typedef struct {
   lnode *head;		// List head
+  lnode *tail;		// Last passwd entry
   lnode *cur;		// Pointer to current node
+  lnode *unindexed;	// First entry not yet visited by a UID lookup
+  avl_tree_t index;
   unsigned int cnt;	// How many items in this list
 } llist;
 
