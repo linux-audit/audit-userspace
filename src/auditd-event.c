@@ -539,6 +539,15 @@ static const char *format_enrich(const struct audit_reply *rep)
 		// Do raw format to get event started
 		mlen = format_raw(rep);
 
+		/*
+		 * These kernel records carry no fields interpreted below.
+		 * Preserve raw formatting for the dispatcher, including EOE,
+		 * and avoid adding the newline used only by auparse.
+		 */
+		if (rep->type == AUDIT_EOE || rep->type == AUDIT_PROCTITLE ||
+		    rep->type == AUDIT_CWD)
+			return format_buf;
+
 		// How much room is left?
 		if (mlen >= FORMAT_BUF_LEN)
 			return format_buf;

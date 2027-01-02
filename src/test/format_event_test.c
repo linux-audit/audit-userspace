@@ -1035,6 +1035,76 @@ static void test_gss_principal_authorization(void)
 #endif
 #endif
 
+/* Format a local kernel record. The caller owns the returned event. */
+static struct auditd_event *format_local(int type, const char *payload)
+{
+	struct auditd_event *e = create_event(NULL, NULL, NULL, 0);
+
+	assert(e);
+	e->reply.type = type;
+	e->reply.len = strlen(payload);
+	assert(e->reply.len < sizeof(e->reply.msg.data));
+	memcpy(e->reply.msg.data, payload, e->reply.len + 1);
+	e->reply.message = e->reply.msg.data;
+	format_event(e);
+	assert(e->reply.message);
+	assert(strlen(e->reply.message) == e->reply.len);
+	return e;
+}
+
+/*
+ * Verify exact output with and without a node prefix. Alternate records
+ * that add no fields with ones that require the parser and separator.
+ */
+static void test_enriched_records(struct daemon_conf *conf)
+{
+	static const struct {
+		int type;
+		const char *msg;
+		const char *field;
+	} cases[] = {
+		{ AUDIT_EOE, "audit(1170021493.5:100): ", NULL },
+		{ AUDIT_SYSCALL, "audit(1170021493.5:101): arch=c000003e"
+			" syscall=257 success=yes uid=0", "UID=" },
+		{ AUDIT_PROCTITLE, "audit(1170021493.5:101):"
+			" proctitle=646E6600757064617465", NULL },
+		{ AUDIT_CWD, "audit(1170021493.5:102): cwd=\"/var/tmp\"\n",
+			NULL },
+		{ AUDIT_PATH, "audit(1170021493.5:102): item=0"
+			" name=\"/tmp/file\" ouid=0 ogid=0", "OUID=" },
+		{ AUDIT_CWD, "audit(1170021493.5:103): cwd=2F612062", NULL },
+		{ AUDIT_EOE, "audit(1170021493.5:103):", NULL },
+	};
+
+	for (int node = 0; node < 2; node++) {
+		conf->node_name_format = node ? N_HOSTNAME : N_NONE;
+		for (size_t i = 0; i < sizeof(cases)/sizeof(cases[0]); i++) {
+			struct auditd_event *raw, *enriched;
+			const char *line;
+			size_t n;
+
+			conf->log_format = LF_RAW;
+			raw = format_local(cases[i].type, cases[i].msg);
+			conf->log_format = LF_ENRICHED;
+			enriched = format_local(cases[i].type, cases[i].msg);
+			line = enriched->reply.message;
+			n = raw->reply.len;
+			if (node)
+				assert(strncmp(line, "node=testnode ", 14) == 0);
+			assert(!strchr(line, '\n'));
+			assert(strncmp(line, raw->reply.message, n) == 0);
+			if (cases[i].field) {
+				assert(line[n] == AUDIT_INTERP_SEPARATOR);
+				assert(strstr(line + n, cases[i].field));
+			} else
+				assert(line[n] == '\0');
+			cleanup_event(raw);
+			cleanup_event(enriched);
+		}
+	}
+	conf->node_name_format = N_NONE;
+}
+
 int main(int argc, char *argv[])
 {
 	unsigned len_raw, len_enriched;
@@ -1109,6 +1179,7 @@ int main(int argc, char *argv[])
 		return 1;
 	}
 	cleanup_event(e);
+	test_enriched_records(&conf);
 #ifdef AUDITD_LISTEN_TEST
 	test_partial_v2_frame();
 	test_client_would_block();
